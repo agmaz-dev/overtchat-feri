@@ -21,6 +21,7 @@ export const IPC = {
   installUpdate: "desktop:install-update",
   setBadge: "desktop:set-badge",
   revealWindow: "desktop:reveal-window",
+  toggleBrowser: "desktop:toggle-browser",
   systemIdle: "desktop:system-idle",
   signInWithProvider: "desktop:sign-in-with-provider",
 } as const;

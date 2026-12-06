@@ -13,7 +13,7 @@ import {
   setWindowBounds,
   setZoomLevel,
 } from "./settings";
-import { addPanelButton, showInSideBrowser, toggleSideBrowser, TOGGLE_URL } from "./side-browser";
+import { showInSideBrowser } from "./side-browser";
 
 /** Height of the UI's header row, which the traffic lights center within. */
 const TITLEBAR_HEIGHT = 48;
@@ -133,10 +133,6 @@ function guardContents(contents: WebContents, home: string): void {
   // OvertChat Feri: web links open in the panel beside the chat.
   const openLink = (url: string) => {
     const win = getMainWindow();
-    if (url === TOGGLE_URL) {
-      if (win) toggleSideBrowser(win);
-      return;
-    }
     if (win && contents === win.webContents && /^https?:/i.test(url)) showInSideBrowser(win, url);
     else openExternal(url);
   };
@@ -226,7 +222,6 @@ function createWindow(): BrowserWindow {
 
   const contents = win.webContents;
   guardContents(contents, APP_ORIGIN);
-  addPanelButton(win);
   contents.setVisualZoomLevelLimits(1, 1).catch(() => undefined);
   contents.on("did-navigate", () => {
     contents.setZoomLevel(getZoomLevel());

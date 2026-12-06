@@ -1,10 +1,11 @@
 "use client";
 
 import { Link } from "@tanstack/react-router";
-import { CalendarClock, ChevronRight, Folder, Ghost } from "lucide-react";
+import { CalendarClock, ChevronRight, Folder, Ghost, PanelRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { desktopBridge } from "@/lib/desktop";
 import { SidebarToggle } from "@/components/SidebarToggle";
 import type { UsageTotals } from "@/lib/usage/types";
 import { UsageIndicator } from "./UsageIndicator";
@@ -96,6 +97,19 @@ export function ChatHeader({
         )}
       </div>
       <div className="flex shrink-0 items-center">
+        {desktopBridge()?.toggleBrowser && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="rounded-full"
+            onClick={() => void desktopBridge()?.toggleBrowser?.()}
+            aria-label="Browser rechts öffnen oder schließen"
+            title="Browser rechts öffnen oder schließen"
+          >
+            <PanelRight />
+          </Button>
+        )}
         {files && files.count > 0 && <ChatFilesButton {...files} />}
         {shareChatId && <ShareChatButton chatId={shareChatId} disabled={sharingDisabled} />}
         <UsageIndicator

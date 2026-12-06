@@ -133,29 +133,10 @@ function create(win: BrowserWindow): Panel {
   return current;
 }
 
-export const TOGGLE_URL = "feri-browser://toggle";
-
 /** Opens the panel with a start page, or closes it when it is open. */
 export function toggleSideBrowser(win: BrowserWindow): void {
   if (panel) close();
   else showInSideBrowser(win, "https://duckduckgo.com/");
-}
-
-/** A button in the chat window that opens and closes the panel. */
-export function addPanelButton(win: BrowserWindow): void {
-  const script = `(() => {
-    if (document.getElementById("feri-browser-button")) return;
-    const b = document.createElement("button");
-    b.id = "feri-browser-button";
-    b.textContent = "🌐 Browser";
-    b.title = "Browser rechts öffnen/schließen";
-    b.style.cssText = "position:fixed;top:10px;right:14px;z-index:2147483647;padding:5px 12px;border-radius:8px;border:1px solid #8886;background:Canvas;color:CanvasText;font:13px system-ui;cursor:pointer;-webkit-app-region:no-drag";
-    b.onclick = () => window.open("${TOGGLE_URL}");
-    document.body.appendChild(b);
-  })()`;
-  const inject = () => void win.webContents.executeJavaScript(script).catch(() => undefined);
-  win.webContents.on("did-finish-load", inject);
-  inject();
 }
 
 /** Opens an http(s) or local page in the panel of this window. */

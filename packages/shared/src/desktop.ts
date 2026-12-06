@@ -66,6 +66,8 @@ export interface DesktopBridge {
   setBadge?(badge: DesktopBadge): Promise<void>;
   /** Brings the window to the front, as when a notification is clicked. */
   revealWindow?(): Promise<void>;
+  /** Opens or closes the browser panel beside the chat. Absent in older apps. */
+  toggleBrowser?(): Promise<void>;
   /** Seconds since the user last touched the computer. */
   getSystemIdleSeconds?(): Promise<number>;
   /**
