@@ -36,3 +36,10 @@ Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/
 - Sprachdienst (Phonon/Parakeet) läuft nur, solange die Desktop-App offen ist: `apps/desktop/src/main/speech.ts` macht `launchctl bootstrap/kickstart` beim Start und `bootout` beim Beenden.
 - LaunchAgent `~/Library/LaunchAgents/com.overtchat.speech.4e932f157b26.plist` auf RunAtLoad=false, KeepAlive={SuccessfulExit=false} gestellt (Sicherung: `~/.local/share/overtchat/apple-speech/*.plist.vor-feri-kopplung`). `overtchat setup/update` würde das zurücksetzen.
 - Folge: Diktieren/Vorlesen über Web/Handy geht nur, solange die Desktop-App offen ist.
+
+## Mac-Werkzeuge (MCP) – 06.12.2026
+- `scripts/feri/mac-tools/server.py` (MCP SDK 2.3, MCPServer, Streamable HTTP) → installiert in `~/.local/share/overtchat/mac-tools/` (venv, server.py, token chmod 600, Log).
+- Werkzeuge: befehl_ausfuehren, datei_lesen, datei_schreiben, ordner_auflisten, app_oeffnen, applescript. Nur 127.0.0.1:5094, Bearer-Token Pflicht (401 ohne).
+- LaunchAgent `de.agmaz.overtchatferi.mactools` (RunAtLoad=false); Desktop-App startet/stoppt ihn zusammen mit dem Sprachdienst (`speech.ts`, PREFIXES).
+- In OvertChat als MCP-Server „Mac“ eingetragen (DB-Zeile mcp_servers, availability=admins, URL http://host.docker.internal:5094/mcp, Header Authorization). DB-Sicherung: `/app/data/chat.vor-mac-tools.db`.
+- Wichtig: Wer als Admin chattet, kann damit Befehle auf dem Mac ausführen.

@@ -1,18 +1,19 @@
-// OvertChat Feri: the local speech service (Phonon + Parakeet) runs only while
-// the desktop app is open. It is a launchd job in ~/Library/LaunchAgents; the
-// app loads it on start and unloads it on quit, which frees its memory.
+// OvertChat Feri: the local Mac services – speech (Phonon + Parakeet) and the
+// Mac tools MCP server – run only while the desktop app is open. They are
+// launchd jobs in ~/Library/LaunchAgents; the app loads them on start and
+// unloads them on quit, which frees their memory.
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 const AGENTS = path.join(os.homedir(), "Library", "LaunchAgents");
-const PREFIX = "com.overtchat.speech.";
+const PREFIXES = ["com.overtchat.speech.", "de.agmaz.overtchatferi.mactools"];
 
 function speechJobs(): { label: string; plist: string }[] {
   if (process.platform !== "darwin" || !existsSync(AGENTS)) return [];
   return readdirSync(AGENTS)
-    .filter((name) => name.startsWith(PREFIX) && name.endsWith(".plist"))
+    .filter((name) => PREFIXES.some((prefix) => name.startsWith(prefix)) && name.endsWith(".plist"))
     .map((name) => ({ label: name.slice(0, -".plist".length), plist: path.join(AGENTS, name) }));
 }
 
