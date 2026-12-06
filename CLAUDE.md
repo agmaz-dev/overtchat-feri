@@ -54,3 +54,5 @@ Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/
 - Läufer braucht 10 GB Auslagerungsspeicher und `--max-workers=2`, sonst bricht er wegen Speichermangel ab.
 - `scripts/feri/apk-builder/` (lokaler Docker-Bau) ist veraltet.
 - Desktop-App liegt unter /Applications/OvertChat Feri.app.
+- Browser-Werkzeuge (Playwright 1.65, Chromium headless in ~/Library/Caches/ms-playwright): seite_oeffnen (auch im Browser des Nutzers), seite_ansehen, html_zeigen (speichert in ~/OvertChat-Seiten/), seite_klicken, seite_ausfuellen. Liefern JPEG-Bildschirmfoto + sichtbaren Text.
+- Chat zeigt Bilder aus MCP-Ergebnissen als Bild (ChainOfThought.tsx, McpStep) statt Base64-Text.

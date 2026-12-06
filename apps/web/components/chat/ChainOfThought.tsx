@@ -437,10 +437,53 @@ function McpStep({ part }: { part: DynamicToolUIPart }) {
         <ToolValue label={t("chat.activity.input")} value={part.input} />
       )}
       {part.state === "output-available" && (
-        <ToolValue label={t("chat.activity.output")} value={part.output} />
+        <>
+          {mcpImages(part.output).map((src, index) => (
+            // eslint-disable-next-line @next/next/no-img-element -- data URL from the tool result
+            <img
+              key={index}
+              src={src}
+              alt={title}
+              className="max-h-96 w-full rounded-lg border object-contain object-left"
+            />
+          ))}
+          <ToolValue label={t("chat.activity.output")} value={withoutImageData(part.output)} />
+        </>
       )}
     </div>
   );
+}
+
+// OvertChat Feri: MCP tools (e.g. the Mac browser tools) can return
+// screenshots. Show them as pictures instead of base64 text.
+type McpContent = { type?: unknown; data?: unknown; mimeType?: unknown };
+
+function mcpContent(output: unknown): McpContent[] {
+  if (!output || typeof output !== "object") return [];
+  const content = (output as { content?: unknown }).content;
+  return Array.isArray(content) ? (content as McpContent[]) : [];
+}
+
+function mcpImages(output: unknown): string[] {
+  return mcpContent(output).flatMap((item) =>
+    item?.type === "image" &&
+    typeof item.data === "string" &&
+    typeof item.mimeType === "string" &&
+    /^image\/(png|jpeg|webp|gif)$/.test(item.mimeType)
+      ? [`data:${item.mimeType};base64,${item.data}`]
+      : [],
+  );
+}
+
+function withoutImageData(output: unknown): unknown {
+  const content = mcpContent(output);
+  if (!content.some((item) => item?.type === "image")) return output;
+  return {
+    ...(output as object),
+    content: content.map((item) =>
+      item?.type === "image" ? { type: "image", mimeType: item.mimeType } : item,
+    ),
+  };
 }
 
 function ToolValue({ label, value }: { label: string; value: unknown }) {

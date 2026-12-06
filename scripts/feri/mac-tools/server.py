@@ -13,7 +13,8 @@ import subprocess
 from pathlib import Path
 
 import uvicorn
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Image, MCPServer
+from playwright.async_api import async_playwright
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 
@@ -95,6 +96,95 @@ def applescript(skript: str) -> str:
     """Führt AppleScript aus, um Programme auf dem Mac zu steuern."""
     r = subprocess.run(["/usr/bin/osascript", "-e", skript], capture_output=True, text=True, timeout=120)
     return _cut(r.stdout if r.returncode == 0 else f"Fehler: {r.stderr}")
+
+
+# --- Browser -------------------------------------------------------------
+# A headless Chromium the model can look at and operate; pages it builds are
+# also opened in the user's own browser so they see them.
+
+PAGES = HOME / "OvertChat-Seiten"
+_browser = {"pw": None, "browser": None, "page": None}
+
+
+async def _page():
+    if _browser["page"] is None or _browser["page"].is_closed():
+        if _browser["browser"] is None:
+            _browser["pw"] = await async_playwright().start()
+            _browser["browser"] = await _browser["pw"].chromium.launch()
+        _browser["page"] = await _browser["browser"].new_page(
+            viewport={"width": 1280, "height": 800}, locale="de-DE"
+        )
+    return _browser["page"]
+
+
+def _url(adresse: str) -> str:
+    if adresse.startswith(("http://", "https://", "file://")):
+        return adresse
+    p = _path(adresse)
+    if p.exists():
+        return p.as_uri()
+    return "https://" + adresse
+
+
+async def _shot(page) -> list:
+    png = await page.screenshot(type="jpeg", quality=70)
+    text = (await page.inner_text("body"))[:3000] if await page.query_selector("body") else ""
+    return [Image(data=png, format="jpeg"), f"Titel: {await page.title()}\nAdresse: {page.url}\n\nSichtbarer Text:\n{text}"]
+
+
+@mcp.tool()
+async def seite_oeffnen(adresse: str) -> list:
+    """Öffnet einen Link oder eine lokale HTML-Datei im Browser des Nutzers und zeigt ein Bildschirmfoto davon."""
+    url = _url(adresse)
+    subprocess.run(["/usr/bin/open", url], capture_output=True)
+    page = await _page()
+    await page.goto(url, wait_until="load", timeout=30000)
+    return await _shot(page)
+
+
+@mcp.tool()
+async def seite_ansehen(adresse: str = "") -> list:
+    """Macht ein Bildschirmfoto einer Webseite (ohne Adresse: die aktuell geladene Seite) und liefert den sichtbaren Text."""
+    page = await _page()
+    if adresse:
+        await page.goto(_url(adresse), wait_until="load", timeout=30000)
+    return await _shot(page)
+
+
+@mcp.tool()
+async def html_zeigen(html: str, name: str = "seite") -> list:
+    """Speichert selbst erstelltes HTML als Datei, öffnet es im Browser des Nutzers und zeigt ein Bildschirmfoto. Ideal, um gebaute Webseiten vorzuführen."""
+    PAGES.mkdir(exist_ok=True)
+    safe = "".join(c for c in name if c.isalnum() or c in "-_") or "seite"
+    p = PAGES / f"{safe}.html"
+    p.write_text(html)
+    return await seite_oeffnen(str(p))
+
+
+@mcp.tool()
+async def seite_klicken(ziel: str) -> list:
+    """Klickt auf der aktuellen Seite auf ein Element: sichtbarer Text (z. B. „Anmelden“) oder CSS-Selektor."""
+    page = await _page()
+    loc = page.get_by_text(ziel, exact=False).first
+    if await loc.count() == 0:
+        loc = page.locator(ziel).first
+    await loc.click(timeout=10000)
+    await page.wait_for_load_state("load")
+    return await _shot(page)
+
+
+@mcp.tool()
+async def seite_ausfuellen(feld: str, wert: str) -> list:
+    """Füllt auf der aktuellen Seite ein Eingabefeld aus. feld = Beschriftung, Platzhalter oder CSS-Selektor."""
+    page = await _page()
+    for loc in (page.get_by_label(feld), page.get_by_placeholder(feld), page.locator(feld)):
+        try:
+            if await loc.count():
+                await loc.first.fill(wert, timeout=10000)
+                return await _shot(page)
+        except Exception:
+            continue
+    return ["Feld nicht gefunden: " + feld]
 
 
 def build_app():
