@@ -7,4 +7,12 @@ export const accent = {
   rose: "Rose",
   amber: "Amber",
   neutral: "Neutral",
+  sand: "Sand",
+  sky: "Sky",
+  indigo: "Indigo",
+  lilac: "Lilac",
+  coral: "Coral",
+  mint: "Mint",
+  plum: "Plum",
+  graphite: "Graphite",
 } as const;

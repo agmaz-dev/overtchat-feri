@@ -134,6 +134,14 @@ export const ACCENT_OPTIONS = [
   { id: "rose", label: "Rose", hue: 355, swatch: "oklch(0.60 0.14 355)" },
   { id: "amber", label: "Amber", hue: 75, swatch: "oklch(0.65 0.13 75)" },
   { id: "neutral", label: "Neutral", hue: 0, swatch: "oklch(0.60 0 0)" },
+  { id: "sand", label: "Sand", hue: 65, swatch: "oklch(0.70 0.07 65)" },
+  { id: "sky", label: "Sky", hue: 230, swatch: "oklch(0.68 0.10 230)" },
+  { id: "indigo", label: "Indigo", hue: 275, swatch: "oklch(0.55 0.15 275)" },
+  { id: "lilac", label: "Lilac", hue: 320, swatch: "oklch(0.70 0.09 320)" },
+  { id: "coral", label: "Coral", hue: 30, swatch: "oklch(0.68 0.12 30)" },
+  { id: "mint", label: "Mint", hue: 165, swatch: "oklch(0.75 0.09 165)" },
+  { id: "plum", label: "Plum", hue: 340, swatch: "oklch(0.48 0.12 340)" },
+  { id: "graphite", label: "Graphite", hue: 250, swatch: "oklch(0.45 0.02 250)" },
 ] as const;
 
 export type AccentId = (typeof ACCENT_OPTIONS)[number]["id"];

@@ -9,4 +9,12 @@ export const accent: Translation["accent"] = {
   rose: "Rose",
   amber: "Ambre",
   neutral: "Neutre",
+  sand: "Sable",
+  sky: "Ciel",
+  indigo: "Indigo",
+  lilac: "Lilas",
+  coral: "Corail",
+  mint: "Menthe",
+  plum: "Prune",
+  graphite: "Graphite",
 };

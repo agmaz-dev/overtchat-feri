@@ -35,5 +35,37 @@ export const accentBackgrounds: Record<AccentId, { light: string; dark: string }
   "neutral": {
     "light": "#fcfcfc",
     "dark": "#0f0f0f"
+  },
+  "sand": {
+    "light": "#fefcfa",
+    "dark": "#140e09"
+  },
+  "sky": {
+    "light": "#fafdff",
+    "dark": "#091114"
+  },
+  "indigo": {
+    "light": "#fbfcff",
+    "dark": "#0e0f16"
+  },
+  "lilac": {
+    "light": "#fefcfe",
+    "dark": "#120d13"
+  },
+  "coral": {
+    "light": "#fffbfb",
+    "dark": "#150d0c"
+  },
+  "mint": {
+    "light": "#fafdfc",
+    "dark": "#0a110e"
+  },
+  "plum": {
+    "light": "#fefbfd",
+    "dark": "#140d11"
+  },
+  "graphite": {
+    "light": "#fafdff",
+    "dark": "#0b1015"
   }
 };
