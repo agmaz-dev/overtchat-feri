@@ -1,7 +1,7 @@
 "use client";
 
 import { ErrorNotice } from "@/components/ui/error-notice";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useFormatLocale } from "@/components/I18nProvider";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -110,6 +110,12 @@ export function MessageList({
   const scrollRef = useRef<HTMLDivElement>(null);
   const initialScrollCompleteRef = useRef(false);
   const latestMessageIdRef = useRef(messages.at(-1)?.id);
+  // OvertChat Feri: a streaming reply is followed until the reader scrolls up
+  // themself (wheel, touch, keys or scrollbar). Large chunks no longer stop it.
+  const contentRef = useRef<HTMLDivElement>(null);
+  const followRef = useRef(true);
+  const streamingRef = useRef(streaming);
+  streamingRef.current = streaming;
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [isAtTop, setIsAtTop] = useState(false);
   const errorOffset = messages.length;
@@ -147,6 +153,7 @@ export function MessageList({
     scrollEndThreshold: 80,
     onChange(instance) {
       const atBottom = instance.isAtEnd(80);
+      if (instance.isAtEnd(4)) followRef.current = true;
       setIsAtBottom((current) => (current === atBottom ? current : atBottom));
       const atTop = (instance.scrollOffset ?? 0) <= 80;
       setIsAtTop((current) => (current === atTop ? current : atTop));
@@ -217,8 +224,58 @@ export function MessageList({
     // A send is an explicit request to return to the active turn, even if the
     // reader had scrolled up. Assistant appends and streaming growth still use
     // followOnAppend, which only follows while the reader remains at the end.
+    followRef.current = true;
     virtualizer.scrollToEnd();
   }, [latestMessageId, latestMessageRole, virtualizer]);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const stop = () => {
+      followRef.current = false;
+    };
+    let touchY = 0;
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) stop();
+    };
+    const onTouchStart = (event: TouchEvent) => {
+      touchY = event.touches[0]?.clientY ?? 0;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      if ((event.touches[0]?.clientY ?? 0) > touchY) stop();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home") stop();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      // A press on the scrollbar itself (right of the content area).
+      if (event.offsetX > element.clientWidth) stop();
+    };
+    element.addEventListener("wheel", onWheel, { passive: true });
+    element.addEventListener("touchstart", onTouchStart, { passive: true });
+    element.addEventListener("touchmove", onTouchMove, { passive: true });
+    element.addEventListener("keydown", onKeyDown);
+    element.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      element.removeEventListener("wheel", onWheel);
+      element.removeEventListener("touchstart", onTouchStart);
+      element.removeEventListener("touchmove", onTouchMove);
+      element.removeEventListener("keydown", onKeyDown);
+      element.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, []);
+
+  useEffect(() => {
+    const content = contentRef.current;
+    if (!content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (streamingRef.current && followRef.current && initialScrollCompleteRef.current) {
+        virtualizer.scrollToEnd();
+      }
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [virtualizer]);
 
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden">
@@ -228,6 +285,7 @@ export function MessageList({
         className="h-full overflow-y-auto overscroll-contain"
       >
         <div
+          ref={contentRef}
           className="relative mx-auto w-full max-w-3xl"
           style={{ height: virtualizer.getTotalSize() }}
         >
