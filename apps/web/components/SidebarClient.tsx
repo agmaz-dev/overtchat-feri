@@ -293,7 +293,7 @@ export function SidebarClient({ isAdmin }: { isAdmin: boolean }) {
     <>
       <div data-titlebar data-titlebar-inset className="flex h-12 shrink-0 items-center justify-between px-3">
         {/* eslint-disable-next-line i18next/no-literal-string -- product name */}
-        <img src="/faki-logo.png" alt="FA KI" className="size-7 shrink-0 rounded-md" />
+        <img src="/faki-logo.png" alt="FA KI" className="size-9 shrink-0 rounded-lg" />
         <button
           type="button"
           onClick={closeSidebar}
