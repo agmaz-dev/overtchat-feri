@@ -10,7 +10,10 @@ import {
   rankAgentSessions,
   searchAgentSessions,
 } from "../src/agent-session-search.ts";
-import { i18n } from "../src/i18n/index.ts";
+import { i18n, setLocale } from "../src/i18n/index.ts";
+
+// These tests check the English wording; the app itself starts in German.
+setLocale("en");
 
 const t = i18n.t;
 

@@ -1,0 +1,31 @@
+import type { Translation } from "../../catalog";
+
+export const library: Translation["library"] = {
+  browser: {
+    search: "Bibliothek durchsuchen",
+    viewLabel: "Bibliotheksansicht",
+    listView: "Listenansicht",
+    gridView: "Rasteransicht",
+    loading: "Bibliothek wird geladen…",
+    loadError: "Deine Bibliothek konnte nicht geladen werden.",
+    refreshError: "Deine Bibliothek konnte nicht aktualisiert werden.",
+    emptySearchTitle: "Keine passenden Dateien",
+    emptyTitle: "Deine Bibliothek ist leer",
+    emptySearchDescription: "Versuch einen anderen Dateinamen.",
+    emptyDescription: "Dateien, die du an gespeicherte Chats anhängst, erscheinen hier und können wiederverwendet werden.",
+    filesLabel: "Bibliotheksdateien",
+    alreadyAttached: "Bereits angehängt",
+    openFile: "{{filename}} öffnen",
+    loadMore: "Mehr laden",
+  },
+  picker: {
+    title: "Aus Bibliothek hinzufügen",
+    closeLabel: "Bibliothek schließen",
+    description: "Wähle Dateien aus deinen gespeicherten Chats.",
+    selectedCount_one: "{{count}} ausgewählt",
+    selectedCount_other: "{{count}} ausgewählt",
+    addFilesEmpty: "Dateien hinzufügen",
+    addFiles_one: "{{count}} Datei hinzufügen",
+    addFiles_other: "{{count}} Dateien hinzufügen",
+  },
+};

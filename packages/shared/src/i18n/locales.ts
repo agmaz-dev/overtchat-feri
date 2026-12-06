@@ -1,14 +1,15 @@
-export const SUPPORTED_LOCALES = ["en", "fr", "zh-CN"] as const;
+export const SUPPORTED_LOCALES = ["de", "en", "fr", "zh-CN"] as const;
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
 
 /** The saved choice: follow the device, or one fixed language. */
 export type AppLanguage = "system" | SupportedLocale;
 
-export const DEFAULT_LOCALE: SupportedLocale = "en";
+export const DEFAULT_LOCALE: SupportedLocale = "de";
 export const DEFAULT_APP_LANGUAGE: AppLanguage = "system";
 
 /** Each language in its own words, as language pickers conventionally show it. */
 export const LOCALE_NATIVE_NAMES: Record<SupportedLocale, string> = {
+  de: "Deutsch",
   en: "English",
   fr: "Français",
   "zh-CN": "简体中文",
@@ -24,6 +25,7 @@ export function parseAppLanguage(value: unknown): AppLanguage {
 function matchSystemLocale(tag: string): SupportedLocale | null {
   const normalized = tag.toLowerCase().replaceAll("_", "-");
   const [base] = normalized.split("-", 1);
+  if (base === "de") return "de";
   if (base === "en") return "en";
   if (base === "fr") return "fr";
   if (base === "zh") {

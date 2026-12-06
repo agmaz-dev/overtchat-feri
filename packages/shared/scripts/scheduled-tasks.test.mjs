@@ -9,7 +9,10 @@ import {
   scheduledTaskIsCompleted,
   scheduledTaskOfToolPart,
 } from "../src/scheduled-tasks.ts";
-import { i18n } from "../src/i18n/index.ts";
+import { i18n, setLocale } from "../src/i18n/index.ts";
+
+// These tests check the English wording; the app itself starts in German.
+setLocale("en");
 
 test("a schedule keeps only the fields its frequency uses", () => {
   assert.deepEqual(

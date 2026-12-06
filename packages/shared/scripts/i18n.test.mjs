@@ -121,16 +121,20 @@ test("the system language resolves to a supported locale", () => {
   assert.equal(resolveSupportedLocale("system", ["zh-Hans-SG"]), "zh-CN");
   assert.equal(resolveSupportedLocale("system", ["zh_CN"]), "zh-CN");
   assert.equal(resolveSupportedLocale("system", ["zh-TW", "en"]), "en");
-  assert.equal(resolveSupportedLocale("system", ["zh-Hant-CN"]), "en");
+  assert.equal(resolveSupportedLocale("system", ["zh-Hant-CN"]), "de");
   assert.equal(resolveSupportedLocale("system", ["fr-FR", "zh-CN"]), "fr");
   assert.equal(resolveSupportedLocale("system", ["fr-FR"]), "fr");
   assert.equal(resolveSupportedLocale("system", ["fr-CA", "en"]), "fr");
   assert.equal(resolveSupportedLocale("system", ["fr-BE"]), "fr");
   assert.equal(resolveSupportedLocale("system", ["fr_CA"]), "fr");
-  assert.equal(resolveSupportedLocale("system", []), "en");
+  assert.equal(resolveSupportedLocale("system", []), "de");
+  assert.equal(resolveSupportedLocale("system", ["de-AT"]), "de");
 });
 
-test("the instance starts in English and switches synchronously", () => {
+test("the instance starts in German and switches synchronously", () => {
+  assert.equal(i18n.language, "de");
+  assert.equal(i18n.t("agents.refresh.synced", { count: 3 }), "3 Agenten-Arbeitsbereiche synchronisiert.");
+  setLocale("en");
   assert.equal(i18n.language, "en");
   assert.equal(i18n.t("agents.refresh.synced", { count: 1 }), "1 agent workspace synced.");
   assert.equal(i18n.t("agents.refresh.synced", { count: 3 }), "3 agent workspaces synced.");

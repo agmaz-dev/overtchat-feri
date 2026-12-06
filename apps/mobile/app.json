@@ -50,14 +50,14 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow OvertChat to access your photos so you can attach them to chats.",
-          "cameraPermission": "Allow OvertChat to use your camera to scan server QR codes and attach photos to chats."
+          "photosPermission": "Erlaube OvertChat den Zugriff auf deine Fotos, damit du sie an Chats anhängen kannst.",
+          "cameraPermission": "Erlaube OvertChat die Kamera, um Server-QR-Codes zu scannen und Fotos an Chats anzuhängen."
         }
       ],
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow OvertChat to use your camera to scan server QR codes and attach photos to chats.",
+          "cameraPermission": "Erlaube OvertChat die Kamera, um Server-QR-Codes zu scannen und Fotos an Chats anzuhängen.",
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
         }
@@ -66,7 +66,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow OvertChat to use your microphone for dictation and live voice conversations."
+          "microphonePermission": "Erlaube OvertChat das Mikrofon für Diktat und Live-Sprachgespräche."
         }
       ],
       [
