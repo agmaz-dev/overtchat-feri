@@ -56,3 +56,8 @@ Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/
 - Desktop-App liegt unter /Applications/OvertChat Feri.app.
 - Browser-Werkzeuge (Playwright 1.65, Chromium headless in ~/Library/Caches/ms-playwright): seite_oeffnen (auch im Browser des Nutzers), seite_ansehen, html_zeigen (speichert in ~/OvertChat-Seiten/), seite_klicken, seite_ausfuellen. Liefern JPEG-Bildschirmfoto + sichtbaren Text.
 - Chat zeigt Bilder aus MCP-Ergebnissen als Bild (ChainOfThought.tsx, McpStep) statt Base64-Text.
+
+## Browser-Leiste im Desktop-Fenster
+- `apps/desktop/src/main/side-browser.ts`: Web-Links aus dem Chat öffnen rechts im Fenster (WebContentsView, eigene Session). Der Chat wird per CSS schmaler gemacht.
+- Der Mac-Werkzeug-Server (`server.py`, `_show`) schreibt Adressen nach `~/.local/share/overtchat/mac-tools/browser-open`; die App zeigt sie an. Läuft die App nicht (Marker `browser-panel`), öffnet er den normalen Browser.
+- Server-Image 0.38.0-de-3 (zeigt Bildschirmfotos der Werkzeuge im Chat), Sicherung: `stack.env.vor-browser-bild`.
