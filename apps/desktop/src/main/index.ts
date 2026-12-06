@@ -10,6 +10,7 @@ import { handleAppScheme, registerAppScheme } from "./protocol";
 import { flushSettings, loadSettings } from "./settings";
 import { getMainWindow, openMainWindow } from "./window";
 import { startUpdates } from "./updates";
+import { startSpeechService, stopSpeechService } from "./speech";
 
 app.setName("OvertChat Feri");
 if (process.platform === "win32") app.setAppUserModelId("com.overtchat.desktop");
@@ -60,6 +61,7 @@ if (!app.requestSingleInstanceLock()) {
     openMainWindow();
     requestNotificationAccess();
     startUpdates();
+    startSpeechService();
 
     app.on("activate", () => {
       openMainWindow();
@@ -67,6 +69,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on("before-quit", flushSettings);
+  app.on("will-quit", stopSpeechService);
 
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();

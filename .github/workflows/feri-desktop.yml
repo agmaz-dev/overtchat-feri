@@ -1,0 +1,38 @@
+name: OvertChat Feri Desktop (Mac)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["apps/desktop/**", "packages/shared/**", ".github/workflows/feri-desktop.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: feri-desktop
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck -w apps/desktop --
+      - run: npm run test -w apps/desktop --
+      - run: npm run package:mac -w apps/desktop -- --arm64
+      - name: App veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd apps/desktop/release/mac-arm64
+          ditto -c -k --keepParent "OvertChat Feri.app" "$GITHUB_WORKSPACE/OvertChat-Feri-Mac.zip"
+          cd "$GITHUB_WORKSPACE"
+          gh release delete desktop-aktuell --yes --cleanup-tag || true
+          gh release create desktop-aktuell OvertChat-Feri-Mac.zip --title "OvertChat Feri Mac (aktuell)" --notes "Automatisch gebaut aus ${GITHUB_SHA::8}. Apple Silicon." --latest=false

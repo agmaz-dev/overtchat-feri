@@ -30,3 +30,9 @@ Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/
 - Phonon-Dateien sind noch nicht im Setup automatisiert (manuell installiert).
 - kokoro/torch noch in speech/apple/requirements.lock (ungenutzt) – beim nächsten Lock entfernen.
 - Später: Lokale Modelle direkt in OvertChat Feri (Mac-App): Hugging-Face-Suche/Download, MLX-Laufzeit eingebaut, automatisch als Chat-Modell und für Agenten verfügbar. Ziel-Mac: neues MacBook mit 128 GB.
+
+## Stand 06.12.2026 – Bauen nur auf GitHub, Sprachdienst an Desktop-App gekoppelt
+- Nie lokal bauen. APK: Workflow `feri-apk.yml` → Release `apk-aktuell`. Mac-App: `feri-desktop.yml` → Release `desktop-aktuell` (ZIP, Apple Silicon, ad-hoc signiert).
+- Sprachdienst (Phonon/Parakeet) läuft nur, solange die Desktop-App offen ist: `apps/desktop/src/main/speech.ts` macht `launchctl bootstrap/kickstart` beim Start und `bootout` beim Beenden.
+- LaunchAgent `~/Library/LaunchAgents/com.overtchat.speech.4e932f157b26.plist` auf RunAtLoad=false, KeepAlive={SuccessfulExit=false} gestellt (Sicherung: `~/.local/share/overtchat/apple-speech/*.plist.vor-feri-kopplung`). `overtchat setup/update` würde das zurücksetzen.
+- Folge: Diktieren/Vorlesen über Web/Handy geht nur, solange die Desktop-App offen ist.

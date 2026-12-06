@@ -28,4 +28,4 @@ mac:
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
-    NSMicrophoneUsageDescription: OvertChat uses your microphone for dictation and voice conversations.
+    NSMicrophoneUsageDescription: OvertChat Feri nutzt das Mikrofon zum Diktieren und für Sprachgespräche.
