@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["apps/desktop/**", "packages/shared/**", ".github/workflows/feri-desktop.yml"]
+    paths: ["apps/desktop/**", "apps/web/**", "packages/shared/**", ".github/workflows/feri-desktop.yml"]
 
 permissions:
   contents: write
