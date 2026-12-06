@@ -47,3 +47,10 @@ Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/
 ## Server-Image über GitHub – 06.12.2026
 - Workflow `feri-server-image.yml` (ubuntu-24.04-arm) → Release `server-aktuell` (tar.gz). Einspielen: herunterladen, `docker load`, taggen, `OVERTCHAT_APP_IMAGE` in stack.env, `docker compose -p overtchat ... up -d app`.
 - Läuft: `overtchat-feri-app:0.38.0-de-2` (Chat scrollt bei laufender Antwort mit, bis man selbst hochscrollt). Altes Image `0.38.0-de` bleibt als Rückfall; Sicherung `stack.env.vor-scroll-fix`.
+
+## APK-Bau (Stand 06.12.2026)
+- Nur über GitHub Actions: `.github/workflows/feri-apk.yml` (manuell oder bei Push in apps/mobile, packages/shared). Nie lokal bauen.
+- Ergebnis: Release `apk-aktuell` mit `OvertChat-Feri.apk` (arm64, ~93 MB). Erster Bau ~45 min.
+- Läufer braucht 10 GB Auslagerungsspeicher und `--max-workers=2`, sonst bricht er wegen Speichermangel ab.
+- `scripts/feri/apk-builder/` (lokaler Docker-Bau) ist veraltet.
+- Desktop-App liegt unter /Applications/OvertChat Feri.app.
