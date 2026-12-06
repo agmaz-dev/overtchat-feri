@@ -43,3 +43,7 @@ Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/
 - LaunchAgent `de.agmaz.overtchatferi.mactools` (RunAtLoad=false); Desktop-App startet/stoppt ihn zusammen mit dem Sprachdienst (`speech.ts`, PREFIXES).
 - In OvertChat als MCP-Server „Mac“ eingetragen (DB-Zeile mcp_servers, availability=admins, URL http://host.docker.internal:5094/mcp, Header Authorization). DB-Sicherung: `/app/data/chat.vor-mac-tools.db`.
 - Wichtig: Wer als Admin chattet, kann damit Befehle auf dem Mac ausführen.
+
+## Server-Image über GitHub – 06.12.2026
+- Workflow `feri-server-image.yml` (ubuntu-24.04-arm) → Release `server-aktuell` (tar.gz). Einspielen: herunterladen, `docker load`, taggen, `OVERTCHAT_APP_IMAGE` in stack.env, `docker compose -p overtchat ... up -d app`.
+- Läuft: `overtchat-feri-app:0.38.0-de-2` (Chat scrollt bei laufender Antwort mit, bis man selbst hochscrollt). Altes Image `0.38.0-de` bleibt als Rückfall; Sicherung `stack.env.vor-scroll-fix`.
