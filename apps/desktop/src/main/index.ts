@@ -11,6 +11,7 @@ import { flushSettings, loadSettings } from "./settings";
 import { getMainWindow, openMainWindow } from "./window";
 import { startUpdates } from "./updates";
 import { startSpeechService, stopSpeechService } from "./speech";
+import { watchSideBrowserRequests } from "./side-browser";
 
 app.setName("OvertChat Feri");
 if (process.platform === "win32") app.setAppUserModelId("com.overtchat.desktop");
@@ -62,6 +63,7 @@ if (!app.requestSingleInstanceLock()) {
     requestNotificationAccess();
     startUpdates();
     startSpeechService();
+    watchSideBrowserRequests(getMainWindow);
 
     app.on("activate", () => {
       openMainWindow();

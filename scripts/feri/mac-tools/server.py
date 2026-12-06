@@ -117,6 +117,20 @@ async def _page():
     return _browser["page"]
 
 
+def _show(url: str) -> None:
+    """Shows a page to the user: in the app's side panel, else in their browser."""
+    tools = Path(os.environ["MAC_TOOLS_TOKEN_FILE"]).parent
+    marker = tools / "browser-panel"
+    try:
+        os.kill(int(marker.read_text()), 0)
+    except (OSError, ValueError):
+        subprocess.run(["/usr/bin/open", url], capture_output=True)
+        return
+    draft = tools / "browser-open.tmp"
+    draft.write_text(url)
+    draft.replace(tools / "browser-open")
+
+
 def _url(adresse: str) -> str:
     if adresse.startswith(("http://", "https://", "file://")):
         return adresse
@@ -134,9 +148,9 @@ async def _shot(page) -> list:
 
 @mcp.tool()
 async def seite_oeffnen(adresse: str) -> list:
-    """Öffnet einen Link oder eine lokale HTML-Datei im Browser des Nutzers und zeigt ein Bildschirmfoto davon."""
+    """Öffnet einen Link oder eine lokale HTML-Datei rechts im Fenster (sonst im Browser des Nutzers) und zeigt ein Bildschirmfoto davon."""
     url = _url(adresse)
-    subprocess.run(["/usr/bin/open", url], capture_output=True)
+    _show(url)
     page = await _page()
     await page.goto(url, wait_until="load", timeout=30000)
     return await _shot(page)
@@ -153,7 +167,7 @@ async def seite_ansehen(adresse: str = "") -> list:
 
 @mcp.tool()
 async def html_zeigen(html: str, name: str = "seite") -> list:
-    """Speichert selbst erstelltes HTML als Datei, öffnet es im Browser des Nutzers und zeigt ein Bildschirmfoto. Ideal, um gebaute Webseiten vorzuführen."""
+    """Speichert selbst erstelltes HTML als Datei, zeigt es rechts im Fenster und zeigt ein Bildschirmfoto. Ideal, um gebaute Webseiten vorzuführen."""
     PAGES.mkdir(exist_ok=True)
     safe = "".join(c for c in name if c.isalnum() or c in "-_") or "seite"
     p = PAGES / f"{safe}.html"
@@ -170,6 +184,7 @@ async def seite_klicken(ziel: str) -> list:
         loc = page.locator(ziel).first
     await loc.click(timeout=10000)
     await page.wait_for_load_state("load")
+    _show(page.url)
     return await _shot(page)
 
 

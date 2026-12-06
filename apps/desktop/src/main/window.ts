@@ -13,6 +13,7 @@ import {
   setWindowBounds,
   setZoomLevel,
 } from "./settings";
+import { showInSideBrowser } from "./side-browser";
 
 /** Height of the UI's header row, which the traffic lights center within. */
 const TITLEBAR_HEIGHT = 48;
@@ -129,10 +130,16 @@ function secureWebPreferences(preload: boolean): Electron.WebPreferences {
  * else opens in the default browser.
  */
 function guardContents(contents: WebContents, home: string): void {
+  // OvertChat Feri: web links open in the panel beside the chat.
+  const openLink = (url: string) => {
+    const win = getMainWindow();
+    if (win && contents === win.webContents && /^https?:/i.test(url)) showInSideBrowser(win, url);
+    else openExternal(url);
+  };
   contents.on("will-navigate", (event, url) => {
     if (hasOrigin(url, home)) return;
     event.preventDefault();
-    openExternal(url);
+    openLink(url);
   });
   contents.setWindowOpenHandler(({ url }) => {
     if (hasOrigin(url, getServerOrigin())) {
@@ -148,7 +155,7 @@ function guardContents(contents: WebContents, home: string): void {
         },
       };
     }
-    openExternal(url);
+    openLink(url);
     return { action: "deny" };
   });
   contents.on("did-create-window", (child, { url }) => {
