@@ -14,7 +14,7 @@ Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/
 - Node 24 (Docker-Image node:24-bookworm zum Testen, lokal kein Node installiert), npm 10.9.8 laut packageManager.
 
 ## Offene Punkte
-- GitHub-Repo agmaz-dev/overtchat-feri muss Feridun selbst anlegen (leer, privat); danach pushen.
+- (erledigt 2026-12-06) Repo agmaz-dev/overtchat-feri privat angelegt und gepusht (Branch main), Upstream als Remote `upstream`.
 - Claude und ChatGPT als normale Chat-Modelle über die Abos (Claude Code / Codex CLI) – keine Agenten.
 - Experimentelle Antigravity-Brücke (macOS-Bedienungshilfen).
 - Server-Image, Desktop-App und APK aus diesem Repo bauen.
