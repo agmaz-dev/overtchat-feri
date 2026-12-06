@@ -82,8 +82,8 @@ function environmentDefault(id: CapabilityId): ServerCapabilityInput {
       bundledInstalled: installed.has("tts"),
       baseUrl: nullable(process.env.KOKORO_URL),
       apiKey: nullable(process.env.TTS_API_KEY),
-      model: nullable(process.env.TTS_MODEL) ?? "kokoro",
-      voice: nullable(process.env.TTS_VOICE) ?? "af_heart",
+      model: nullable(process.env.TTS_MODEL) ?? "phonon",
+      voice: nullable(process.env.TTS_VOICE) ?? "anton",
     };
   }
   const provider = process.env.STT_PROVIDER ??

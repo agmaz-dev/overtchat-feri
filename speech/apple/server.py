@@ -26,9 +26,11 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-TTS_MODEL = "kokoro"
+TTS_MODEL = "phonon"
+# Older server settings still ask for Kokoro; Phonon answers those requests.
+TTS_MODELS = {"phonon", "kokoro"}
+TTS_VOICE = "anton"
 STT_MODEL = "parakeet-tdt-0.6b-v3"
-KOKORO_REVISION = "f3ff3571791e39611d31c381e3a41a3af07b4987"
 PARAKEET_REVISION = "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15"
 MAX_UPLOAD = 25 * 1024 * 1024
 MAX_AUDIO_SECONDS = 600
@@ -135,23 +137,17 @@ class Models:
         self.pipelines = {}
         self.voices: dict[str, Path] = {}
         if "tts" in enabled:
-            import torch
-            from kokoro import KModel
-            import espeakng_loader
-            from phonemizer.backend.espeak.wrapper import EspeakWrapper
-            # eSpeak's native path buffer cannot hold deeply nested managed venv paths.
-            # Keep real data at a short path; its wrapper resolves symlinks.
-            self.phonemes = tempfile.TemporaryDirectory(prefix="oc-speech-")
-            shutil.copytree(espeakng_loader.get_data_path(), self.phonemes.name, dirs_exist_ok=True)
-            EspeakWrapper.set_data_path(self.phonemes.name)
-            if not torch.backends.mps.is_available():
-                raise RuntimeError("Apple MPS is unavailable")
-            root = Path(snapshot_download("hexgrad/Kokoro-82M", revision=KOKORO_REVISION,
-                                         allow_patterns=["config.json", "kokoro-v1_0.pth", "voices/*.pt"]))
-            self.tts = KModel(repo_id="hexgrad/Kokoro-82M", config=str(root / "config.json"),
-                              model=str(root / "kokoro-v1_0.pth"), disable_complex=True).to("mps").eval()
-            self.voices = {p.stem: p for p in (root / "voices").glob("*.pt")}
-            list(self.speech("Speech is ready.", "af_heart", 1.0))
+            # Phonon (Gradium) via its native ptts program, as in Jan Deutsch: German voice "Anton".
+            self.phonon = Path(os.environ["OVERTCHAT_SPEECH_CACHE"]) / "phonon"
+            self.ptts = self.phonon / "ptts"
+            self.phonon_model = self.phonon / "phonon-40m-multilingual"
+            self.phonon_voice = self.phonon / "anton.safetensors"
+            if not (self.ptts.is_file() and (self.phonon_model / "model.q8.gguf").is_file()
+                    and self.phonon_voice.is_file()):
+                raise RuntimeError(f"Phonon is not installed in {self.phonon}")
+            self.tts = "phonon"
+            self.voices = {TTS_VOICE: self.phonon_voice}
+            list(self.speech("Sprache ist bereit.", TTS_VOICE, 1.0))
         if "stt" in enabled:
             import mlx.core as mx
             from parakeet_mlx import from_pretrained
@@ -163,22 +159,29 @@ class Models:
             self.transcribe(np.zeros(16000, dtype=np.float32))
 
     def speech(self, text: str, voice: str, speed: float):
-        import torch
-        from kokoro import KPipeline
-        if voice not in self.voices:
-            raise ValueError("Unknown Kokoro voice")
-        language = voice[0]
-        if language not in self.pipelines:
-            self.pipelines[language] = KPipeline(lang_code=language, repo_id="hexgrad/Kokoro-82M", model=self.tts)
-        pipeline = self.pipelines[language]
-        # Resolve voice packs from the pinned snapshot, not upstream's current main.
-        if voice not in pipeline.voices:
-            pipeline.voices[voice] = torch.load(self.voices[voice], weights_only=True)
-        with torch.inference_mode():
-            for result in pipeline(text, voice=voice, speed=speed, split_pattern=r"\n+|(?<=[.!?])\s+"):
-                if result.audio is not None:
-                    audio = result.audio.detach().cpu().numpy()
-                    yield (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
+        """Speak sentence by sentence so playback starts before the whole answer is ready."""
+        import re
+        import wave
+        parts = [p.strip() for p in re.split(r"\n+|(?<=[.!?:;])\s+", text) if p.strip()]
+        threads = str(max(2, min(8, (os.cpu_count() or 4) // 2)))
+        environment = {**os.environ, "HF_HUB_OFFLINE": "1", "NO_COLOR": "1"}
+        environment.pop("HF_TOKEN", None)
+        with tempfile.TemporaryDirectory(prefix="overtchat-phonon-") as directory:
+            for index, part in enumerate(parts):
+                output = Path(directory) / f"{index}.wav"
+                result = subprocess.run(
+                    [str(self.ptts), "--model", str(self.phonon_model), "--lang", "de", "--quant", "q8",
+                     "--voice", str(self.phonon_voice), "--threads", threads,
+                     "-o", str(output), "--", part],
+                    capture_output=True, timeout=125, env=environment, stdin=subprocess.DEVNULL,
+                )
+                if result.returncode or not output.is_file():
+                    message = result.stderr.decode(errors="replace").strip().splitlines()
+                    raise RuntimeError(message[-1] if message else "Phonon failed")
+                with wave.open(str(output), "rb") as audio:
+                    if audio.getframerate() != 24000 or audio.getnchannels() != 1 or audio.getsampwidth() != 2:
+                        raise RuntimeError("Phonon returned an unexpected audio format")
+                    yield audio.readframes(audio.getnframes())
 
     def transcribe(self, waveform: np.ndarray, stopped: threading.Event | None = None) -> str:
         # Feed the model a WAV with known encoding. No lossy intermediate re-encode.
@@ -219,7 +222,7 @@ class Worker:
 class Speech(BaseModel):
     model: str = TTS_MODEL
     input: str = Field(min_length=1, max_length=5000)
-    voice: str = "af_heart"
+    voice: str = TTS_VOICE
     response_format: str = "mp3"
     speed: float = Field(default=1, ge=0.25, le=4)
     stream: bool = True
@@ -313,10 +316,12 @@ def create_app(config: dict, model_factory=Models) -> FastAPI:
     async def speech(body: Speech):
         if "tts" not in enabled:
             raise HTTPException(503, "TTS is disabled")
-        if body.model != TTS_MODEL or body.response_format not in FORMATS:
+        if body.model not in TTS_MODELS or body.response_format not in FORMATS:
             raise HTTPException(400, "Unsupported model or response format")
-        if not body.input.strip() or body.voice not in worker.models.voices:
-            raise HTTPException(400, "Empty text or unknown voice")
+        if not body.input.strip():
+            raise HTTPException(400, "Empty text")
+        # Every requested voice (also old Kokoro names) is spoken by Anton.
+        body.voice = TTS_VOICE
         worker.reserve()
         stopped = threading.Event()
         chunks = queue.Queue(maxsize=4)
@@ -389,5 +394,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     config = json.loads(Path(args.config).read_text())
     os.environ["HF_HOME"] = str(Path(config["cache_directory"]) / "models")
+    os.environ["OVERTCHAT_SPEECH_CACHE"] = config["cache_directory"]
     logging.basicConfig(level=logging.INFO)
     uvicorn.run(create_app(config), host="127.0.0.1", port=config["port"], access_log=False)

@@ -10,11 +10,23 @@ Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/
 - Tests angepasst (Englisch-Wortlaut-Tests setzen `en` explizit); `packages/shared` 61/61 grün, `npm run typecheck` (alle 10 Pakete) grün.
 - Basis-Version: Upstream-Commit 33b714f3 (App 0.38.0).
 
+- Eigene App-Identität: Desktop „OvertChat Feri“ (appId de.agmaz.overtchatferi, Datenordner overtchat-feri), Android-Paket de.agmaz.overtchatferi. Upstream-Auto-Updates in der Desktop-App ausgeschaltet.
+- Sprachausgabe: Kokoro entfernt, ersetzt durch Phonon 40M multilingual (Gradium) mit Stimme „Anton“ über `ptts` (wie in Jan Deutsch / IDI-KI-). Code: `speech/apple/server.py`. Alte Anfragen mit model „kokoro“/beliebiger Stimme werden von Anton gesprochen.
+  - Laufzeitdateien liegen auf dem Mac in `~/.local/share/overtchat/apple-speech/phonon/` (ptts 0.8.1, phonon-40m-multilingual, anton.safetensors – kopiert aus „Jan Deutsch.app“). Phonon-Modell ist CC BY-NC (nur privat).
+- Diktieren: Parakeet TDT 0.6b v3 (MLX) eingeschaltet (Apple-Sprachdienst Port 5093, Fähigkeiten tts+stt).
+- Laufender Server nutzt eigenes Image `overtchat-feri-app:0.38.0-de` (stack.env, Backups: stack.env.vor-feri-de, stack.env.vor-phonon; DB-Backup chat.vor-phonon.db im Volume).
+- Tests erzwingen Englisch per Setup-Datei (web/mobile vitest.setup.ts, desktop test-setup.ts). Alle grün: shared 61, web 2617, mobile 494, desktop 38, speech 8.
+
 ## Versionen
-- Node 24 (Docker-Image node:24-bookworm zum Testen, lokal kein Node installiert), npm 10.9.8 laut packageManager.
+- Node 22 (laut engines; lokal Homebrew node@22 unter /opt/homebrew/opt/node@22/bin), npm 10.9.8 laut packageManager.
+- ptts 0.8.1 (gradium-ai/xn-ptts), Electron 44.9.3, Expo SDK 56, React Native 0.85.3.
+- APK-Bau im Docker-Container (linux/amd64, JDK 17, Android SDK 36): `scripts/feri/apk-builder/` (Ausgabe dist/mobile/OvertChat-Feri.apk).
 
 ## Offene Punkte
 - (erledigt 2026-12-06) Repo agmaz-dev/overtchat-feri privat angelegt und gepusht (Branch main), Upstream als Remote `upstream`.
 - Claude und ChatGPT als normale Chat-Modelle über die Abos (Claude Code / Codex CLI) – keine Agenten.
 - Experimentelle Antigravity-Brücke (macOS-Bedienungshilfen).
-- Server-Image, Desktop-App und APK aus diesem Repo bauen.
+- Achtung: `overtchat update`/`setup` setzt Image und Sprachdienst auf Upstream zurück – nicht ausführen.
+- Phonon-Dateien sind noch nicht im Setup automatisiert (manuell installiert).
+- kokoro/torch noch in speech/apple/requirements.lock (ungenutzt) – beim nächsten Lock entfernen.
+- Später: Lokale Modelle direkt in OvertChat Feri (Mac-App): Hugging-Face-Suche/Download, MLX-Laufzeit eingebaut, automatisch als Chat-Modell und für Agenten verfügbar. Ziel-Mac: neues MacBook mit 128 GB.

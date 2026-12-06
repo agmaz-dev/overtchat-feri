@@ -13,6 +13,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    setupFiles: ["./vitest.setup.ts"],
     // The renderer installs under this workspace, where Node would hand it the
     // workspace's own React; inlined, it takes the aliased one like everything else.
     server: { deps: { inline: ["streamdown"] } },

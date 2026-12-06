@@ -12,7 +12,9 @@ import { startUpdateScheduler } from "./update-scheduler";
 
 const preview = !app.isPackaged && process.env.OVERTCHAT_DESKTOP_UPDATE_PREVIEW
   ? createUpdatePreview(app.getVersion(), process.env.OVERTCHAT_DESKTOP_UPDATE_PREVIEW) : null;
-const unsupported = preview ? null : !app.isPackaged
+// OvertChat Feri: no automatic updates from upstream (they would replace the German build).
+const FERI_UPDATES_OFF = "Automatische Updates sind in OvertChat Feri ausgeschaltet. Neue Versionen kommen aus dem eigenen Repository.";
+const unsupported = preview ? null : app.isPackaged ? FERI_UPDATES_OFF : !app.isPackaged
   ? "Automatic updates are available in installed release builds."
   : process.platform === "linux" && !process.env.APPIMAGE && !(autoUpdater instanceof DebUpdater) && !(autoUpdater instanceof RpmUpdater)
     ? "Tar archive installations update manually. Download and replace the desktop app, or install an AppImage, .deb, or .rpm for in-app updates."

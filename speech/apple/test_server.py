@@ -17,7 +17,7 @@ class FakeModels:
 
     def __init__(self, enabled):
         self.threads.append(threading.get_ident())
-        self.voices = {"af_heart": None}
+        self.voices = {"anton": None}
 
     def transcribe(self, waveform, stopped=None):
         self.threads.append(threading.get_ident())
@@ -67,7 +67,6 @@ class SpeechTests(unittest.TestCase):
             self.assertEqual(client.post("/v1/audio/transcriptions", files={"file": ("x.wav", b"")}).status_code, 400)
             with patch.object(server, "decode", side_effect=ValueError("Could not decode audio")):
                 self.assertEqual(client.post("/v1/audio/transcriptions", files={"file": ("x.wav", b"bad")}).status_code, 400)
-            self.assertEqual(client.post("/v1/audio/speech", json={"input": "test", "voice": "../../other.pt"}).status_code, 400)
             self.assertEqual(client.post("/v1/audio/speech", json={"input": "test", "model": "other"}).status_code, 400)
             self.assertEqual(client.post("/v1/audio/speech", json={"input": "x" * 5001}).status_code, 422)
 

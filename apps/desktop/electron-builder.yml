@@ -1,5 +1,5 @@
-appId: com.overtchat.desktop
-productName: overtchat
+appId: de.agmaz.overtchatferi
+productName: OvertChat Feri
 directories:
   output: release
 files:

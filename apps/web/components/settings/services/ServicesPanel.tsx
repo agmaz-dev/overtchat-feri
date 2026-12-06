@@ -247,8 +247,8 @@ function CapabilitySection({
                 return {
                   ...current,
                   provider,
-                  model: "kokoro",
-                  voice: "af_heart",
+                  model: "phonon",
+                  voice: "anton",
                 };
               }
               if (current.id === "tts" && provider === "openai-compatible") {

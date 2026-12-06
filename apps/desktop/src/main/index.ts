@@ -11,7 +11,7 @@ import { flushSettings, loadSettings } from "./settings";
 import { getMainWindow, openMainWindow } from "./window";
 import { startUpdates } from "./updates";
 
-app.setName("overtchat");
+app.setName("OvertChat Feri");
 if (process.platform === "win32") app.setAppUserModelId("com.overtchat.desktop");
 // AppImage launchers can inject this switch when namespaces are unavailable.
 // Refuse it before creating any renderer; sandbox:true cannot override it.
@@ -23,7 +23,7 @@ if (process.platform === "linux" && app.commandLine.hasSwitch("no-sandbox")) {
 // Development builds keep their own server, sign-in, and window state.
 app.setPath(
   "userData",
-  path.join(app.getPath("appData"), app.isPackaged ? "overtchat" : "overtchat-dev"),
+  path.join(app.getPath("appData"), app.isPackaged ? "overtchat-feri" : "overtchat-feri-dev"),
 );
 app.enableSandbox();
 registerAppScheme();
@@ -47,7 +47,7 @@ if (!app.requestSingleInstanceLock()) {
     loadSettings();
     applyStoredLanguage();
     app.setAboutPanelOptions({
-      applicationName: "overtchat",
+      applicationName: "OvertChat Feri",
       applicationVersion: app.getVersion(),
       copyright: i18n.t("app.desktopNative.aboutTagline"),
       website: "https://overtchat.com",

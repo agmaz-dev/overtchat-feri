@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "OvertChat",
+    "name": "OvertChat Feri",
     "slug": "overtchat",
     "version": "1.30.0",
     "orientation": "portrait",
@@ -19,7 +19,7 @@
       }
     },
     "android": {
-      "package": "com.overtchat.mobile",
+      "package": "de.agmaz.overtchatferi",
       "versionCode": 40,
       "predictiveBackGestureEnabled": false,
       "adaptiveIcon": {
