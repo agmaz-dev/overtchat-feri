@@ -32,8 +32,7 @@ let quitting = false;
 app.on("before-quit", () => {
   quitting = true;
 });
-// Squirrel closes windows before app's before-quit event. Allow those closes
-// instead of applying macOS's normal hide-on-close behavior during an update.
+// Allow the updater to close windows before Electron emits before-quit.
 autoUpdater.on("before-quit-for-update", () => {
   quitting = true;
 });
@@ -193,14 +192,8 @@ function createWindow(): BrowserWindow {
 
   win.on("close", (event) => {
     if (quitting || !isMac || win !== mainWindow) return;
-    // Closing hides the window on macOS so reopening is instant and keeps state.
     event.preventDefault();
-    if (win.isFullScreen()) {
-      win.once("leave-full-screen", () => win.hide());
-      win.setFullScreen(false);
-    } else {
-      win.hide();
-    }
+    queueMicrotask(() => app.quit());
   });
   win.on("closed", () => {
     if (mainWindow === win) mainWindow = null;
