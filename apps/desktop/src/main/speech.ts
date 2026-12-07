@@ -1,39 +1,72 @@
-// OvertChat Feri: the local Mac services – speech (Phonon + Parakeet) and the
-// Mac tools MCP server – run only while the desktop app is open. They are
-// launchd jobs in ~/Library/LaunchAgents; the app loads them on start and
-// unloads them on quit, which frees their memory.
-import { execFile, execFileSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { closeSync, existsSync, openSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const AGENTS = path.join(os.homedir(), "Library", "LaunchAgents");
-const PREFIXES = ["com.overtchat.speech.", "de.agmaz.overtchatferi.mactools"];
+const agents = path.join(os.homedir(), "Library", "LaunchAgents");
+const services = new Map<string, ChildProcess>();
 
-function speechJobs(): { label: string; plist: string }[] {
-  if (process.platform !== "darwin" || !existsSync(AGENTS)) return [];
-  return readdirSync(AGENTS)
-    .filter((name) => PREFIXES.some((prefix) => name.startsWith(prefix)) && name.endsWith(".plist"))
-    .map((name) => ({ label: name.slice(0, -".plist".length), plist: path.join(AGENTS, name) }));
+type ServiceConfig = {
+  ProgramArguments: [string, ...string[]];
+  WorkingDirectory?: string;
+  EnvironmentVariables?: Record<string, string>;
+  StandardOutPath: string;
+};
+
+// Electron owns the write end of the pipe. EOF stops the service even if
+// Electron is force-quit and its normal quit handlers do not run.
+const runUntilPipeCloses = `
+"$@" </dev/null &
+service=$!
+IFS= read -r unused
+kill -TERM "$service" 2>/dev/null
+wait "$service"
+`;
+
+function unloadLegacyJob(label: string): void {
+  const target = `gui/${process.getuid!()}/${label}`;
+  execFileSync("/bin/launchctl", ["disable", target], { stdio: "ignore", timeout: 5000 });
+  try {
+    execFileSync("/bin/launchctl", ["print", target], { stdio: "ignore", timeout: 5000 });
+  } catch (error) {
+    if ((error as { status?: number }).status === 113) return;
+    throw error;
+  }
+  execFileSync("/bin/launchctl", ["bootout", target], { stdio: "ignore", timeout: 5000 });
 }
 
-const domain = () => `gui/${process.getuid?.() ?? 501}`;
-
 export function startSpeechService(): void {
-  for (const job of speechJobs()) {
-    // bootstrap fails harmlessly when the job is already loaded.
-    execFile("launchctl", ["bootstrap", domain(), job.plist], () => {
-      execFile("launchctl", ["kickstart", `${domain()}/${job.label}`], () => {});
-    });
+  if (process.platform !== "darwin" || !existsSync(agents)) return;
+  for (const name of readdirSync(agents)) {
+    if (!/^com\.overtchat\.speech\.[a-f0-9]+\.plist$/.test(name) &&
+        name !== "de.agmaz.overtchatferi.mactools.plist") continue;
+
+    const label = name.slice(0, -".plist".length);
+    if (services.has(label)) continue;
+    try {
+      const config = JSON.parse(execFileSync("/usr/bin/plutil", [
+        "-convert", "json", "-o", "-", path.join(agents, name),
+      ], { encoding: "utf8", timeout: 5000 })) as ServiceConfig;
+      unloadLegacyJob(label);
+      const log = openSync(config.StandardOutPath, "a");
+      try {
+        const child = spawn("/bin/sh", ["-c", runUntilPipeCloses, label, ...config.ProgramArguments], {
+          cwd: config.WorkingDirectory,
+          env: { ...process.env, ...config.EnvironmentVariables },
+          stdio: ["pipe", log, log],
+        });
+        services.set(label, child);
+        child.once("error", (error) => console.error(`Could not start ${label}`, error));
+        child.once("close", () => services.delete(label));
+      } finally {
+        closeSync(log);
+      }
+    } catch (error) {
+      console.error(`Could not start ${label}`, error);
+    }
   }
 }
 
 export function stopSpeechService(): void {
-  for (const job of speechJobs()) {
-    try {
-      execFileSync("launchctl", ["bootout", `${domain()}/${job.label}`], { stdio: "ignore", timeout: 5000 });
-    } catch {
-      // Not loaded: nothing to stop.
-    }
-  }
+  for (const child of services.values()) child.stdin?.end();
 }
