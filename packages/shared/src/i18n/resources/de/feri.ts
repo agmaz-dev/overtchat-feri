@@ -301,6 +301,7 @@ export const feri: Translation["feri"] = {
     taskPlaceholder:
       "Auftrag an {{name}}, z. B. „Such mit Antigravity und 4 Agenten nach mehr Kategorien für Elektrowaren“",
     noLead: "Kein Leiter",
+    leadUnavailable: "{{name}} ist auf diesem Mac nicht bereit (nicht installiert oder kein Modell).",
     leads: "{{name}} leitet · {{count}} Helfer",
     progress: "Fortschritt",
     pickFolder: "Ordner wählen",

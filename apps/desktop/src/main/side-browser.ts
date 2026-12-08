@@ -46,12 +46,19 @@ function panelWidth(win: BrowserWindow): number {
 async function narrowChat(current: Panel): Promise<void> {
   const contents = current.win.webContents;
   const width = Math.ceil(panelWidth(current.win) / contents.getZoomFactor());
-  const previous = current.cssKey;
   // The transform makes body the containing block for fixed overlays too.
-  current.cssKey = await contents.insertCSS(
+  const key = await contents.insertCSS(
     `body{width:calc(100vw - ${width}px)!important;height:100vh!important;overflow:hidden;transform:translateZ(0)}`,
   );
-  if (previous) await contents.removeInsertedCSS(previous);
+  // The panel may have closed, or a later layout may have run, while this
+  // CSS was being inserted: only the newest rule of an open panel stays.
+  if (panel !== current || current.win.isDestroyed()) {
+    if (!contents.isDestroyed()) await contents.removeInsertedCSS(key).catch(() => undefined);
+    return;
+  }
+  const previous = current.cssKey;
+  current.cssKey = key;
+  if (previous) await contents.removeInsertedCSS(previous).catch(() => undefined);
 }
 
 function close(): void {
@@ -64,7 +71,8 @@ function close(): void {
   current.win.contentView.removeChildView(current.page);
   current.bar.webContents.close();
   current.page.webContents.close();
-  if (current.cssKey) void current.win.webContents.removeInsertedCSS(current.cssKey);
+  if (current.cssKey) void current.win.webContents.removeInsertedCSS(current.cssKey).catch(() => undefined);
+  current.cssKey = null;
 }
 
 function barCommand(current: Panel, url: URL): void {

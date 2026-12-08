@@ -21,7 +21,8 @@ import { cn } from "@/lib/utils";
 type Role = "l" | "h" | "o";
 type MemberId = "cc" | "cx" | "ag" | "he" | "lo" | "or";
 
-/** Members that can lead: those OvertChat starts as agent sessions. */
+/** Members OvertChat starts as agent sessions. Any other lead plans through
+ *  one of them, which runs the commands for it. */
 const PROVIDER: Partial<Record<MemberId, string>> = { cc: "claude", cx: "codex", he: "hermes" };
 const DEFAULT_TEAM: Record<MemberId, Role> = { cc: "l", ag: "h", cx: "o", he: "o", lo: "o", or: "o" };
 
@@ -86,7 +87,9 @@ export function TeamView() {
     id === "lo" ? !!localModel : id === "or" ? !!orModel : !!pathOf(id) || agents.isPending;
 
   const lead = (Object.keys(team) as MemberId[]).find((k) => team[k] === "l");
-  const helpers = (Object.keys(team) as MemberId[]).filter((k) => team[k] === "h" && available(k));
+  const helpers = (Object.keys(team) as MemberId[]).filter((k) => team[k] === "h" && available(k) && k !== lead);
+  /** The agent session that runs the team: the lead itself, or the first installed agent. */
+  const runner = lead && PROVIDER[lead] ? lead : (["cc", "cx", "he"] as MemberId[]).find((id) => !!pathOf(id));
   const nameOf = (id?: MemberId) => members.find((m) => m.id === id)?.name;
 
   const setRole = (id: MemberId, role: Role) => {
@@ -97,22 +100,33 @@ export function TeamView() {
   };
 
   const start = () => {
-    if (!lead || !PROVIDER[lead] || !current || !task.trim() || !session?.user.id) return;
-    const lines = helpers.map(
-      (id) => `- ${nameOf(id)}: ${helperCommand(id, pathOf(id), { local: localModel?.path, openrouter: orModel?.model })}`,
-    );
+    if (!lead || !current || !task.trim() || !session?.user.id) return;
+    if (!available(lead) || !runner) {
+      toast.error({ title: t("feri.agents.leadUnavailable", { name: nameOf(lead) }) });
+      return;
+    }
+    const command = (id: MemberId) => helperCommand(id, pathOf(id), { local: localModel?.path, openrouter: orModel?.model });
+    const lines = helpers.map((id) => `- ${nameOf(id)}: ${command(id)}`);
+    const intro =
+      runner === lead
+        ? ["Du leitest ein Team. Plane den Auftrag, teile ihn in Teilaufgaben und gib sie an die Helfer weiter."]
+        : [
+            `Leiter des Teams ist ${nameOf(lead)}. Du führst nur aus: Lass zuerst ${nameOf(lead)} den Auftrag planen und in Teilaufgaben für die Helfer aufteilen, mit diesem Aufruf im Terminal:`,
+            `  ${command(lead)}`,
+            `Halte dich an den Plan von ${nameOf(lead)}, frag ${nameOf(lead)} bei Entscheidungen erneut und lass das Ergebnis am Ende von ${nameOf(lead)} prüfen.`,
+          ];
     const prompt = [
       task.trim(),
       "",
       "---",
-      "Du leitest ein Team. Plane den Auftrag, teile ihn in Teilaufgaben und gib sie an die Helfer weiter.",
+      ...intro,
       "Jeder Helfer, der Dateien ändert, arbeitet in einer eigenen Kopie (git worktree in einem Nachbarordner); danach prüfst du alles und führst es zusammen.",
       "Starte Helfer parallel im Hintergrund, sammle ihre Ausgaben und berichte am Ende kurz, wer was erledigt hat.",
       lines.length ? "Helfer und ihr Aufruf im Terminal:" : "Es sind keine Helfer eingeschaltet; erledige den Auftrag selbst.",
       ...lines,
     ].join("\n");
     writeComposerDraft(session.user.id, newAgentComposerDraftScope(), prompt);
-    void navigate({ to: "/agents/new", search: { workspaceId: current.workspaceId, provider: PROVIDER[lead] } });
+    void navigate({ to: "/agents/new", search: { workspaceId: current.workspaceId, provider: PROVIDER[runner] } });
     toast.notice({ title: t("feri.agents.leads", { name: nameOf(lead), count: helpers.length }) });
   };
 
@@ -176,12 +190,11 @@ export function TeamView() {
                   </div>
                   <RadioGroup
                     aria-label={m.name}
-                    value={ok ? role : "o"}
+                    value={role}
                     onValueChange={(v) => setRole(m.id, v as Role)}
-                    disabled={!ok}
                     className="grid w-[198px] auto-cols-fr grid-flow-col gap-0.5 rounded-lg border bg-muted/30 p-0.5"
                   >
-                    <Radio.Root value="l" disabled={!PROVIDER[m.id]} className={RADIO}>{t("feri.agents.lead")}</Radio.Root>
+                    <Radio.Root value="l" className={RADIO}>{t("feri.agents.lead")}</Radio.Root>
                     <Radio.Root value="h" className={RADIO}>{t("feri.agents.helper")}</Radio.Root>
                     <Radio.Root value="o" className={RADIO}>{t("feri.agents.off")}</Radio.Root>
                   </RadioGroup>

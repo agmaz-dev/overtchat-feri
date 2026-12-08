@@ -291,6 +291,7 @@ export const feri = {
     taskPlaceholder:
       "Task for {{name}}, e.g. “Use Antigravity and 4 agents to find more categories for electronics”",
     noLead: "No lead",
+    leadUnavailable: "{{name}} is not ready on this Mac (not installed or no model).",
     leads: "{{name}} leads · {{count}} helpers",
     progress: "Progress",
     pickFolder: "Choose folder",
