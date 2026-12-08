@@ -46,6 +46,7 @@ JOBS_DIR = STATE_DIR / "training"
 PY = sys.executable
 MLX_PORT = 5096
 LLAMA_PORT = 5097
+VLM_PORT = 5098
 TOKEN_FILE = os.environ.get("LOCAL_AI_TOKEN_FILE", str(STATE_DIR / "token"))
 
 for d in (MODELS_DIR, TUNED_DIR, JOBS_DIR):
@@ -239,14 +240,24 @@ def wait_port(port: int, seconds: float) -> bool:
     return False
 
 
+def is_vision_model(model: str) -> bool:
+    """MLX models with a vision part (config.json has vision_config) understand images."""
+    try:
+        config = json.loads((Path(model) / "config.json").read_text())
+    except Exception:
+        return False
+    return "vision_config" in config
+
+
 def ensure_runtime(model: str) -> tuple[int, str]:
     """Start the right server for the model path and return (port, model name for it)."""
     is_gguf = model.endswith(".gguf")
-    kind = "llama" if is_gguf else "mlx"
+    kind = "llama" if is_gguf else ("vlm" if is_vision_model(model) else "mlx")
+    port = {"llama": LLAMA_PORT, "vlm": VLM_PORT, "mlx": MLX_PORT}[kind]
     with runtime_lock:
         rt = runtimes.get(kind)
         if rt and rt["proc"].poll() is None and (kind == "mlx" or rt["model"] == model):
-            return (LLAMA_PORT if is_gguf else MLX_PORT), model
+            return port, model
         if rt and rt["proc"].poll() is None:
             rt["proc"].terminate()
             try:
@@ -254,21 +265,40 @@ def ensure_runtime(model: str) -> tuple[int, str]:
             except subprocess.TimeoutExpired:
                 rt["proc"].kill()
         logf = open(STATE_DIR / f"{kind}.log", "ab")
-        if is_gguf:
+        if kind == "llama":
             exe = shutil.which("llama-server")
             if not exe:
                 raise RuntimeError("Für GGUF-Modelle fehlt llama.cpp (brew install llama.cpp).")
-            cmd = [exe, "-m", model, "--host", "127.0.0.1", "--port", str(LLAMA_PORT), "--jinja", "-c", "32768", "-ngl", "999"]
-            port = LLAMA_PORT
+            cmd = [exe, "-m", model, "--host", "127.0.0.1", "--port", str(port), "--jinja", "-c", "32768", "-ngl", "999"]
+        elif kind == "vlm":
+            # Image models: mlx-vlm understands pictures in chat messages.
+            cmd = [PY, "-m", "mlx_vlm.server", "--host", "127.0.0.1", "--port", str(port), "--model", model]
         else:
-            cmd = [PY, "-m", "mlx_lm", "server", "--host", "127.0.0.1", "--port", str(MLX_PORT), "--model", model]
-            port = MLX_PORT
+            cmd = [PY, "-m", "mlx_lm", "server", "--host", "127.0.0.1", "--port", str(port), "--model", model]
         log("Starte", " ".join(cmd))
         proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT)
         runtimes[kind] = {"proc": proc, "model": model}
-    if not wait_port(port, 180):
+    if not wait_port(port, 300):
         raise RuntimeError("Das Modell konnte nicht gestartet werden (siehe local-ai Protokoll).")
+    if kind == "vlm" and not wait_vlm_ready(port, 300):
+        raise RuntimeError("Das Bildmodell wird noch geladen, bitte gleich nochmal versuchen.")
     return port, model
+
+
+def wait_vlm_ready(port: int, seconds: float) -> bool:
+    """mlx-vlm opens its port before the model is loaded; /health says when it is ready."""
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/health")
+            data = json.loads(conn.getresponse().read() or b"{}")
+            if data.get("model_ready"):
+                return True
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return False
 
 
 def chat_once(model: str, prompt: str, max_tokens: int = 400) -> str:
