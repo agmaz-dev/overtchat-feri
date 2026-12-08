@@ -27,9 +27,9 @@ export async function POST(req: Request) {
   );
   if (existing) return Response.json({ id: existing.id });
   const d = parsed.data;
-  const input = ModelConfigSchema.parse({
+  const checked = ModelConfigSchema.safeParse({
     providerId: "openrouter",
-    apiFormat: "openai-chat",
+    apiFormat: "auto",
     baseUrl: OPENROUTER_URL,
     apiKey: key,
     label: d.label,
@@ -45,6 +45,9 @@ export async function POST(req: Request) {
       reasoning: !!d.thinking,
     },
   });
-  const row = await createModelConfig(input);
+  if (!checked.success) {
+    return Response.json({ error: checked.error.issues.map((issue) => issue.message).join(", ") }, { status: 400 });
+  }
+  const row = await createModelConfig(checked.data);
   return Response.json({ id: row.id }, { status: 201 });
 }
