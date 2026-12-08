@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@/components/ui/radio-group";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check, Plus, Search } from "lucide-react";
@@ -39,6 +41,20 @@ function capsOf(m: OrModel): string {
   );
 }
 
+/** Price steps per 1 million tokens; a model counts by its higher price. */
+const PRICE_LIMITS = ["all", "free", "1", "3", "5", "10", "15", "20"] as const;
+type PriceLimit = (typeof PRICE_LIMITS)[number];
+
+const PRICE_CHIP =
+  "flex min-h-7 shrink-0 cursor-pointer items-center justify-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground motion-colors outline-none select-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-checked:bg-background data-checked:text-foreground data-checked:shadow-xs";
+
+function withinPrice(m: { pricing?: { prompt?: string; completion?: string } }, limit: PriceLimit): boolean {
+  if (limit === "all") return true;
+  const perMillion = (v?: string) => Math.max(0, parseFloat(v ?? "0") || 0) * 1e6;
+  const price = Math.max(perMillion(m.pricing?.prompt), perMillion(m.pricing?.completion));
+  return limit === "free" ? price === 0 : price <= Number(limit);
+}
+
 export function useOpenRouterKey() {
   return useQuery({
     queryKey: ["feri", "openrouter", "key"],
@@ -56,6 +72,7 @@ export function OpenRouterCatalog() {
   const { data: configs = [] } = useAdminModelConfigs();
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
+  const [maxPrice, setMaxPrice] = useState<PriceLimit>("all");
   const [adding, setAdding] = useState<string | null>(null);
   const catalog = useQuery({
     queryKey: ["feri", "openrouter", "models"],
@@ -119,7 +136,9 @@ export function OpenRouterCatalog() {
 
   const all = catalog.data ?? [];
   const q = query.trim().toLowerCase();
-  const visible = q ? all.filter((m) => `${m.id} ${m.name ?? ""}`.toLowerCase().includes(q)) : all;
+  const visible = all.filter(
+    (m) => (!q || `${m.id} ${m.name ?? ""}`.toLowerCase().includes(q)) && withinPrice(m, maxPrice),
+  );
 
   // Long lists render in steps so typing stays smooth.
   const [limit, setLimit] = useState(80);
@@ -172,9 +191,27 @@ export function OpenRouterCatalog() {
           </div>
         </SettingsRow>
       </div>
-      <div className="relative max-w-md">
-        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input value={query} onChange={(e) => { setQuery(e.target.value); setLimit(80); }} placeholder={t("feri.openrouter.search")} className="pl-8" />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-full max-w-md">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input value={query} onChange={(e) => { setQuery(e.target.value); setLimit(80); }} placeholder={t("feri.openrouter.search")} className="pl-8" />
+        </div>
+        <RadioGroup
+          aria-label={t("feri.openrouter.priceFilter")}
+          value={maxPrice}
+          onValueChange={(v) => { setMaxPrice(v as PriceLimit); setLimit(80); }}
+          className="flex max-w-full gap-0.5 overflow-x-auto rounded-lg border bg-muted/30 p-0.5"
+        >
+          {PRICE_LIMITS.map((limitValue) => (
+            <Radio.Root key={limitValue} value={limitValue} className={PRICE_CHIP}>
+              {limitValue === "all"
+                ? t("feri.openrouter.priceAll")
+                : limitValue === "free"
+                  ? t("feri.common.free")
+                  : t("feri.openrouter.priceUpTo", { value: limitValue })}
+            </Radio.Root>
+          ))}
+        </RadioGroup>
       </div>
       <div
         className="max-h-[620px] overflow-y-auto overscroll-contain"

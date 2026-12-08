@@ -206,6 +206,9 @@ export const feri: Translation["feri"] = {
   },
   openrouter: {
     title: "OpenRouter-Katalog",
+    priceFilter: "Preis",
+    priceAll: "Alle",
+    priceUpTo: "bis ${{value}}",
     description:
       "Mit einem Klick hinzufügen. Jedes Modell kann sofort alle Werkzeuge nutzen. Preis pro 1 Mio. Token, Eingabe / Ausgabe.",
     key: "API-Schlüssel",

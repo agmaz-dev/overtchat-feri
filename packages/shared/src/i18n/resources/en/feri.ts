@@ -201,6 +201,9 @@ export const feri = {
   },
   openrouter: {
     title: "OpenRouter catalog",
+    priceFilter: "Price",
+    priceAll: "All",
+    priceUpTo: "up to ${{value}}",
     description:
       "Add with one click. Every model can use all tools right away. Price per 1M tokens, input / output.",
     key: "API key",
