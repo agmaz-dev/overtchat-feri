@@ -71,3 +71,6 @@ Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/
 - Werkzeuge: Konnektoren GitHub/Cloudflare/Hugging Face (als MCP-Server) und Telegram.
 - i18n: Namensraum `feri`; fr und zh-CN verweisen auf de (Test verlangt gleiche Schlüssel, ≤5 % englisch).
 - Tests nur mit Node 22 (/opt/homebrew/opt/node@22/bin), sonst bricht better-sqlite3.
+- Eingespielt 08.12.2026: Server-Image `overtchat-feri-app:0.38.0-de-7` (Sicherungen: `stack.env.vor-vorschau-umbau`, DB `/app/data/chat.vor-vorschau-umbau.db`), Token für lokale KI in `/app/data/feri-settings.json`. Desktop-App neu (alte unter `~/Applications-Sicherung/OvertChat Feri.vor-vorschau-umbau.app`).
+- Nach jedem Desktop-Bau fragt macOS einmal nach dem Schlüsselbund-Zugriff (ad-hoc-Signatur ändert sich) – bis zur Bestätigung hängt die App beim Start.
+- Offen: Tunnel wurde beim App-Start nicht ausgeschaltet (cloudflared lief weiter); lokaler KI-Dienst lief noch als alter launchd-Job und wird erst nach Bestätigung des Schlüsselbunds von der App übernommen – nach erstem Start prüfen.
