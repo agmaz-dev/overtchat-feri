@@ -1,5 +1,6 @@
 import { requireFeriAdmin } from "@/lib/feri/auth";
 import { localAiFetch } from "@/lib/feri/local-ai";
+import { huggingFaceToken } from "@/lib/feri/huggingface";
 
 type Params = { params: Promise<{ path: string[] }> };
 
@@ -9,7 +10,12 @@ async function forward(req: Request, { params }: Params, method: "GET" | "POST")
   const { path } = await params;
   const target = `/api/${path.map(encodeURIComponent).join("/")}${new URL(req.url).search}`;
   try {
-    const body = method === "POST" ? await req.arrayBuffer() : undefined;
+    let body: ArrayBuffer | string | undefined = method === "POST" ? await req.arrayBuffer() : undefined;
+    // Downloads sign in to Hugging Face with the connector token.
+    if (body && target === "/api/download") {
+      const token = await huggingFaceToken();
+      if (token) body = JSON.stringify({ ...JSON.parse(new TextDecoder().decode(body)), hfToken: token });
+    }
     const response = await localAiFetch(target, {
       method,
       body,

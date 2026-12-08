@@ -10,6 +10,7 @@ import { SettingsChoiceGroup } from "@/components/settings/SettingsChoiceGroup";
 import { SettingsPage, SettingsPageHeader, SettingsRow, SettingsSection } from "@/components/settings/SettingsRows";
 import { useLocalStorage } from "@/lib/useLocalStorage";
 import { desktopBridge } from "@/lib/desktop";
+import { apiUrl } from "@/lib/api-url";
 import {
   type CatalogModel,
   type Download as DownloadJob,
@@ -328,7 +329,7 @@ function HfSearch({
         const [text, vision] = await Promise.all(
           ["text-generation", "image-text-to-text"].map(async (tag) => {
             params.set("pipeline_tag", tag);
-            const r = await fetch(`https://huggingface.co/api/models?${params}`, { signal: controller.signal });
+            const r = await fetch(apiUrl(`/api/feri/hf/models?${params}`), { signal: controller.signal });
             return r.ok ? ((await r.json()) as HfResult[]) : [];
           }),
         );
