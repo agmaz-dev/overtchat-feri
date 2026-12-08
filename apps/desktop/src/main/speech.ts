@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 
 const AGENTS = path.join(os.homedir(), "Library", "LaunchAgents");
-const PREFIXES = ["com.overtchat.speech.", "de.agmaz.overtchatferi.mactools"];
+const PREFIXES = ["com.overtchat.speech.", "de.agmaz.overtchatferi.mactools", "de.agmaz.overtchatferi.localai"];
 
 function speechJobs(): { label: string; plist: string }[] {
   if (process.platform !== "darwin" || !existsSync(AGENTS)) return [];

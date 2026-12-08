@@ -19,7 +19,7 @@ export const sidebar: Translation["sidebar"] = {
     library: "Bibliothek",
     newResults_one: "{{count}} neues Ergebnis",
     newResults_other: "{{count}} neue Ergebnisse",
-    activity: "Aktivität",
+    activity: "Nutzung",
     agentsNavLabel: "Agenten",
     newAgent: "Neuer Agent",
     searchAgents: "Sitzungen durchsuchen",

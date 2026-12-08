@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenRouterCredits, usd } from "@/lib/feri/credits";
 import { Popover } from "@base-ui/react/popover";
 import { CircleDollarSign } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -322,9 +323,43 @@ export function UsageIndicator({
                 className={cn((context || session) && "mt-4 border-t pt-4")}
               />
             ) : null}
+            <FeriUsageDetails usage={sessionUsage} />
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+/** OvertChat Feri: input, output and cost of this chat, plus the OpenRouter balance. */
+function FeriUsageDetails({ usage }: { usage?: UsageIndicatorProps["sessionUsage"] }) {
+  const { t } = useTranslation();
+  const locale = useFormatLocale();
+  const credits = useOpenRouterCredits();
+  const row = (label: string, value: string) => (
+    <div className="flex items-center justify-between text-xs">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="font-mono tabular-nums">{value}</span>
+    </div>
+  );
+  const hasUsage = !!usage && usage.generations > 0;
+  if (!hasUsage && !credits.data?.hasKey) return null;
+  const cost = usage?.totalCostNanoUsd ? usage.totalCostNanoUsd / 1e9 : 0;
+  return (
+    <div className="mt-3 space-y-1.5 border-t pt-3">
+      {hasUsage && (
+        <>
+          {row(t("feri.chat.input"), t("feri.chat.tokens", { count: formatInteger(usage.inputTokens, locale) as unknown as number }))}
+          {row(t("feri.chat.output"), t("feri.chat.tokens", { count: formatInteger(usage.outputTokens, locale) as unknown as number }))}
+          {row(t("feri.chat.sessionCost"), cost > 0 ? usd(cost) : `${usd(0)} · ${t("feri.common.free")}`)}
+        </>
+      )}
+      {credits.data?.hasKey && (
+        <div className={cn("space-y-1.5", hasUsage && "mt-2 border-t pt-2")}>
+          {row(t("feri.chat.credit"), credits.data.remaining != null ? usd(credits.data.remaining) : "–")}
+          {row(t("feri.chat.spentToday"), credits.data.today != null ? usd(credits.data.today) : "–")}
+        </div>
+      )}
+    </div>
   );
 }

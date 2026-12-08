@@ -79,7 +79,7 @@ export const settingsRoute = createRoute({
           <aside className="shrink-0 overflow-y-auto border-b bg-muted/15 p-3 md:w-52 md:border-r md:border-b-0 md:p-4">
             <SettingsNav />
           </aside>
-          <div className="min-w-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-8 md:p-6 md:pb-12 lg:p-8 lg:pb-12">
+          <div data-settings-scroll className="min-w-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-8 md:p-6 md:pb-12 lg:p-8 lg:pb-12">
             <Outlet />
           </div>
         </div>
@@ -330,5 +330,35 @@ export const usersSettingsRoute = createRoute({
       return <UsersPanel currentUserId={session.user.id} />;
     },
     UsersPanel,
+  ),
+});
+
+export const localModelsSettingsRoute = createRoute({
+  ...settingsPage,
+  path: "local-models",
+  beforeLoad: requireAdmin,
+  component: lazyRouteComponent(
+    () => import("@/components/settings/feri/LocalModelsPanel"),
+    "LocalModelsPanel",
+  ),
+});
+
+export const finetuningSettingsRoute = createRoute({
+  ...settingsPage,
+  path: "finetuning",
+  beforeLoad: requireAdmin,
+  component: lazyRouteComponent(
+    () => import("@/components/settings/feri/FinetuningPanel"),
+    "FinetuningPanel",
+  ),
+});
+
+export const remoteSettingsRoute = createRoute({
+  ...settingsPage,
+  path: "remote",
+  beforeLoad: requireAdmin,
+  component: lazyRouteComponent(
+    () => import("@/components/settings/feri/RemoteAccessPanel"),
+    "RemoteAccessPanel",
   ),
 });

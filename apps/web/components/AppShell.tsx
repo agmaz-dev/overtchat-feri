@@ -139,7 +139,7 @@ export function AppShell({
           if (!open) setOpenMobileRoute(null);
         }}
       >
-        <div className="box-border flex h-dvh overflow-hidden bg-background pt-[env(safe-area-inset-top)]">
+        <div data-shell-root className="box-border flex h-dvh overflow-hidden bg-background pt-[env(safe-area-inset-top)]">
           <div
             data-desktop-sidebar
             aria-hidden={collapsed}

@@ -52,6 +52,7 @@ import {
 } from "../SettingsRows";
 import { HealthBadge } from "./HealthBadge";
 import { motionClasses } from "@/lib/motion";
+import { OpenRouterCatalog } from "@/components/settings/feri/OpenRouterCatalog";
 
 const ACTIVE_CHAT_MODEL = "__active-chat-model__";
 
@@ -526,6 +527,7 @@ export function ModelsPanel() {
           </AlertDialog.Popup>
         </AlertDialog.Portal>
       </AlertDialog.Root>
+      <OpenRouterCatalog />
     </SettingsPage>
   );
 }

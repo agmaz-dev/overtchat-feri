@@ -45,6 +45,7 @@ export const settings: Translation["settings"] = {
     accent: {
       title: "Akzentfarbe",
       description: "Farbton der Oberfläche auf diesem Gerät. Standard ist Oliv.",
+      selected: "Kräftige Farbe für Knöpfe, Schalter und Auswahl. Gewählt: {{name}}.",
     },
     font: {
       title: "Schriftart",
@@ -95,6 +96,9 @@ export const settings: Translation["settings"] = {
       security: "Sicherheit",
       data: "Daten",
       models: "Modelle",
+      localModels: "Lokale Modelle",
+      finetuning: "Feintuning",
+      remote: "Fernzugriff",
       services: "Dienste",
       agents: "Agenten",
       users: "Benutzer",

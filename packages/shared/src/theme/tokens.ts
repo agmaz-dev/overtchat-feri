@@ -124,25 +124,59 @@ export const sidebarDark: SidebarTokens = {
   sidebarRing: "oklch(0.60 0.09 120)",
 };
 
-/** Device-local palette choices, independent of the light/dark preference. */
+/**
+ * Device-local palette choices, independent of the light/dark preference.
+ * `chroma` drives the vivid accent (buttons, switches, selection): the swatch
+ * shows exactly that primary colour. `anthrazit` is a pure grey theme with its
+ * own hand-tuned tokens (see ANTHRAZIT_TOKENS).
+ */
 export const ACCENT_OPTIONS = [
-  { id: "olive", label: "Olive", hue: 120, swatch: "oklch(0.60 0.10 120)" },
-  { id: "green", label: "Green", hue: 150, swatch: "oklch(0.60 0.12 150)" },
-  { id: "teal", label: "Teal", hue: 185, swatch: "oklch(0.60 0.10 185)" },
-  { id: "blue", label: "Blue", hue: 255, swatch: "oklch(0.60 0.14 255)" },
-  { id: "violet", label: "Violet", hue: 300, swatch: "oklch(0.60 0.14 300)" },
-  { id: "rose", label: "Rose", hue: 355, swatch: "oklch(0.60 0.14 355)" },
-  { id: "amber", label: "Amber", hue: 75, swatch: "oklch(0.65 0.13 75)" },
-  { id: "neutral", label: "Neutral", hue: 0, swatch: "oklch(0.60 0 0)" },
-  { id: "sand", label: "Sand", hue: 65, swatch: "oklch(0.70 0.07 65)" },
-  { id: "sky", label: "Sky", hue: 230, swatch: "oklch(0.68 0.10 230)" },
-  { id: "indigo", label: "Indigo", hue: 275, swatch: "oklch(0.55 0.15 275)" },
-  { id: "lilac", label: "Lilac", hue: 320, swatch: "oklch(0.70 0.09 320)" },
-  { id: "coral", label: "Coral", hue: 30, swatch: "oklch(0.68 0.12 30)" },
-  { id: "mint", label: "Mint", hue: 165, swatch: "oklch(0.75 0.09 165)" },
-  { id: "plum", label: "Plum", hue: 340, swatch: "oklch(0.48 0.12 340)" },
-  { id: "graphite", label: "Graphite", hue: 250, swatch: "oklch(0.45 0.02 250)" },
+  { id: "olive", label: "Olive", hue: 128, chroma: 0.15, swatch: "oklch(0.52 0.15 128)" },
+  { id: "green", label: "Green", hue: 152, chroma: 0.18, swatch: "oklch(0.52 0.18 152)" },
+  { id: "teal", label: "Teal", hue: 195, chroma: 0.14, swatch: "oklch(0.52 0.14 195)" },
+  { id: "blue", label: "Blue", hue: 260, chroma: 0.21, swatch: "oklch(0.52 0.21 260)" },
+  { id: "violet", label: "Violet", hue: 300, chroma: 0.22, swatch: "oklch(0.52 0.22 300)" },
+  { id: "rose", label: "Rose", hue: 358, chroma: 0.2, swatch: "oklch(0.52 0.2 358)" },
+  { id: "neutral", label: "Neutral", hue: 0, chroma: 0, swatch: "oklch(0.5 0 0)" },
+  { id: "sky", label: "Sky", hue: 238, chroma: 0.16, swatch: "oklch(0.52 0.16 238)" },
+  { id: "indigo", label: "Indigo", hue: 277, chroma: 0.22, swatch: "oklch(0.52 0.22 277)" },
+  { id: "lilac", label: "Lilac", hue: 315, chroma: 0.18, swatch: "oklch(0.52 0.18 315)" },
+  { id: "mint", label: "Mint", hue: 170, chroma: 0.15, swatch: "oklch(0.52 0.15 170)" },
+  { id: "plum", label: "Plum", hue: 340, chroma: 0.18, swatch: "oklch(0.52 0.18 340)" },
+  { id: "graphite", label: "Graphite", hue: 255, chroma: 0.04, swatch: "oklch(0.4 0.04 255)" },
+  { id: "anthrazit", label: "Anthracite", hue: 0, chroma: 0, swatch: "oklch(0.25 0 0)" },
 ] as const;
+
+/** Pure grey theme ("Anthrazit"), tuned by eye: no hue at all. */
+export const ANTHRAZIT_TOKENS = {
+  dark: {
+    background: "oklch(0.185 0 0)",
+    card: "oklch(0.22 0 0)",
+    popover: "oklch(0.22 0 0)",
+    sidebar: "oklch(0.16 0 0)",
+    secondary: "oklch(0.27 0 0)",
+    muted: "oklch(0.245 0 0)",
+    accent: "oklch(0.29 0 0)",
+    sidebarAccent: "oklch(0.29 0 0)",
+    primary: "oklch(0.9 0 0)",
+    primaryForeground: "oklch(0.2 0 0)",
+    ring: "oklch(0.65 0 0)",
+    sidebarPrimary: "oklch(0.9 0 0)",
+    sidebarPrimaryForeground: "oklch(0.2 0 0)",
+    foreground: "oklch(0.96 0 0)",
+    mutedForeground: "oklch(0.7 0 0)",
+  },
+  light: {
+    primary: "oklch(0.3 0 0)",
+    primaryForeground: "oklch(0.98 0 0)",
+    ring: "oklch(0.45 0 0)",
+    sidebarPrimary: "oklch(0.3 0 0)",
+    sidebarPrimaryForeground: "oklch(0.98 0 0)",
+    accent: "oklch(0.93 0 0)",
+    sidebarAccent: "oklch(0.93 0 0)",
+    secondary: "oklch(0.94 0 0)",
+  },
+} as const;
 
 export type AccentId = (typeof ACCENT_OPTIONS)[number]["id"];
 export const DEFAULT_ACCENT_ID: AccentId = "olive";

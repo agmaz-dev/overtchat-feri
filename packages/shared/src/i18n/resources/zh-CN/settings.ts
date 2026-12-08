@@ -45,6 +45,7 @@ export const settings: Translation["settings"] = {
     accent: {
       title: "强调色",
       description: "为此设备上的界面着色。默认为橄榄绿。",
+      selected: "用于按钮、开关和选中项的醒目颜色。当前：{{name}}。",
     },
     font: {
       title: "界面字体",
@@ -90,6 +91,9 @@ export const settings: Translation["settings"] = {
       security: "安全",
       data: "数据",
       models: "模型",
+      localModels: "本地模型",
+      finetuning: "微调",
+      remote: "远程访问",
       services: "服务",
       agents: "智能体",
       users: "用户",

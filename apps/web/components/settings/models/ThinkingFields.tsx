@@ -70,7 +70,7 @@ export function ThinkingFields({
             ? t("models.thinking.levelsCustomDescription")
             : automatic
               ? describeControls(automatic, t)
-              : t("models.thinking.levelsUnknownDescription")
+              : t("feri.openrouter.thinkingAuto")
         }
       >
         <Select

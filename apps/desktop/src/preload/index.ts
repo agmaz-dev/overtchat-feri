@@ -132,6 +132,11 @@ function exposeBridge(): void {
     toggleBrowser: () => ipcRenderer.invoke(IPC.toggleBrowser),
     getSystemIdleSeconds: () => ipcRenderer.invoke(IPC.systemIdle),
     signInWithProvider: () => ipcRenderer.invoke(IPC.signInWithProvider),
+    openInBrowser: (url: string) => ipcRenderer.invoke(IPC.openInBrowser, url),
+    tunnel: {
+      getState: () => ipcRenderer.invoke(IPC.tunnelState),
+      setEnabled: (enabled: boolean) => ipcRenderer.invoke(IPC.tunnelSet, enabled),
+    },
   };
   contextBridge.exposeInMainWorld("overtchatDesktop", bridge);
 }

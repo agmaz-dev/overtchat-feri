@@ -61,3 +61,13 @@ Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/
 - `apps/desktop/src/main/side-browser.ts`: Web-Links aus dem Chat öffnen rechts im Fenster (WebContentsView, eigene Session). Der Chat wird per CSS schmaler gemacht.
 - Der Mac-Werkzeug-Server (`server.py`, `_show`) schreibt Adressen nach `~/.local/share/overtchat/mac-tools/browser-open`; die App zeigt sie an. Läuft die App nicht (Marker `browser-panel`), öffnet er den normalen Browser.
 - Server-Image 0.38.0-de-3 (zeigt Bildschirmfotos der Werkzeuge im Chat), Sicherung: `stack.env.vor-browser-bild`.
+
+## Umbau nach Vorschau (08.12.2026, Branch feri-vorschau-umbau)
+- Vorgabe: docs/vorschau/Vorschau-Entscheidungen.md (1:1 umgesetzt).
+- Neue Einstellungsseiten (nur Admin): Lokale Modelle, Feintuning, Fernzugriff. Code in apps/web/components/settings/feri/, Hilfen in apps/web/lib/feri/, APIs unter apps/web/app/api/feri/ (local-ai-Proxy, training-chats, openrouter/{key,add,credits}, connectors, telegram, usage).
+- Lokaler KI-Dienst: scripts/feri/local-ai/server.py, läuft als LaunchAgent de.agmaz.overtchatferi.localai auf 127.0.0.1:5095 (Token in ~/.local/share/overtchat/local-ai/token). Docker erreicht ihn über host.docker.internal:5095; Token per FERI_LOCAL_AI_TOKEN oder /app/data/feri-settings.json {"localAi":{"token":…}}. GGUF braucht `brew install llama.cpp`.
+- Fernzugriff: Desktop schaltet den LaunchAgent com.cloudflare.cloudflared (apps/desktop/src/main/tunnel.ts), beim App-Start aus.
+- Chat: Modellwahl im Kopf, Denken-Knopf (Aus/Niedrig/Mittel/Hoch) im Eingabefeld, Nutzungsdetails mit OpenRouter-Guthaben. Seite „Nutzung“ ersetzt die Rangliste. Agenten-Startseite = Team (Leiter/Helfer).
+- Werkzeuge: Konnektoren GitHub/Cloudflare/Hugging Face (als MCP-Server) und Telegram.
+- i18n: Namensraum `feri`; fr und zh-CN verweisen auf de (Test verlangt gleiche Schlüssel, ≤5 % englisch).
+- Tests nur mit Node 22 (/opt/homebrew/opt/node@22/bin), sonst bricht better-sqlite3.

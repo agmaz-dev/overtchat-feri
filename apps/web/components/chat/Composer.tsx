@@ -43,7 +43,7 @@ import {
 } from "lucide-react";
 import { Menu } from "@base-ui/react/menu";
 import { Button } from "@/components/ui/button";
-import { ModelPicker } from "@/components/ModelPicker";
+import { ThinkButton } from "./ThinkButton";
 import { LibraryPicker } from "@/components/library/LibraryPicker";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -947,6 +947,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   </Menu.Positioner>
                 </Menu.Portal>
               </Menu.Root>
+              <ThinkButton
+                controls={reasoningControls}
+                level={reasoningLevel}
+                onSelect={onSelectReasoningLevel}
+              />
               {searchRequested && (
                 <button
                   type="button"
@@ -995,14 +1000,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   </button>
                 ),
               )}
-              <ModelPicker
-                models={models}
-                selectedId={selectedModelId}
-                onSelect={commandActions.onSelectModel}
-                reasoningControls={reasoningControls}
-                reasoningLevel={reasoningLevel}
-                onSelectReasoningLevel={onSelectReasoningLevel}
-              />
             </div>
             <div className="flex shrink-0 items-center gap-1">
               <DictateButton

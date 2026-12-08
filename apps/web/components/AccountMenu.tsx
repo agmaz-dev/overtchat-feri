@@ -262,14 +262,14 @@ export function AccountMenu() {
                   }
                 >
                   {/* eslint-disable-next-line i18next/no-literal-string -- product name */}
-                  <span tabIndex={0} className="cursor-help">OvertChat v{desktopUpdate.currentVersion}</span>
+                  <span tabIndex={0} className="cursor-help">{t("feri.account.version", { version: desktopUpdate.currentVersion })}</span>
                 </UpdateActionTooltip>
               ) : isDesktop ? (
                 // eslint-disable-next-line i18next/no-literal-string -- product name
                 "OvertChat"
               ) : (
                 // eslint-disable-next-line i18next/no-literal-string -- product name
-                <>OvertChat v{APP_VERSION}</>
+                <>{t("feri.account.version", { version: APP_VERSION })}</>
               )}
             </div>
           </Menu.Popup>

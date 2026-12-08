@@ -28,6 +28,8 @@ interface Props {
   reasoningControls?: ModelReasoningControls;
   reasoningLevel: ChatReasoningLevel;
   onSelectReasoningLevel: (level: ChatReasoningLevel) => void;
+  /** OvertChat Feri: in the chat header the menu opens downwards. */
+  placement?: "composer" | "header";
 }
 
 function reasoningOptions(controls: ModelReasoningControls | undefined) {
@@ -51,6 +53,7 @@ export function ModelPicker({
   reasoningControls,
   reasoningLevel,
   onSelectReasoningLevel,
+  placement = "composer",
 }: Props) {
   const { t } = useTranslation();
   const [search, setSearch] = useState("");
@@ -103,6 +106,7 @@ export function ModelPicker({
             size="sm"
             className={cn(
               "h-8 min-w-0 max-w-[28rem] shrink gap-1.5 overflow-hidden rounded-full px-2.5 text-muted-foreground hover:text-foreground max-md:px-1.5",
+              placement === "header" && "text-foreground",
               !selected && "text-muted-foreground",
             )}
             disabled={loading || !models || models.length === 0}
@@ -135,7 +139,7 @@ export function ModelPicker({
         <ChevronDown className="size-3.5 shrink-0" />
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Positioner side="top" align="start" sideOffset={8}>
+        <Menu.Positioner side={placement === "header" ? "bottom" : "top"} align="start" sideOffset={8}>
           <Menu.Popup
             className={cn(
               "z-50 max-h-[min(32rem,70vh)] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border bg-popover text-sm text-popover-foreground shadow-md outline-none",

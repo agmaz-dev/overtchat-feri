@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { VoiceCapability } from "@overtchat/shared";
+import { SpeechSection } from "@/components/settings/feri/SpeechSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -496,13 +497,13 @@ export function ServicesPanel() {
   const { t } = useTranslation();
   const { data, isPending, error } = useServerCapabilities();
   const capabilities = data?.capabilities ?? [];
-  const voiceStatus = data?.voice ? voiceServicePresentation(data.voice, t) : null;
+  const configured = (id: string) => capabilities.some((c) => c.id === id && c.configured);
 
   return (
     <SettingsPage>
       <SettingsPageHeader
         title={t("services.page.title")}
-        description={t("services.page.description")}
+        description={t("feri.speech.description")}
       />
       {isPending && (
         <SettingsNotice>{t("services.page.loading")}</SettingsNotice>
@@ -512,33 +513,14 @@ export function ServicesPanel() {
           {getErrorMessage(error, t("services.page.loadError"))}
         </SettingsNotice>
       )}
-      {capabilities.map((capability) => (
-        <CapabilitySection key={capability.id} capability={capability} />
-      ))}
-      {voiceStatus && (
-        <SettingsSection
-          title={t("services.voice.title")}
-          description={t("services.voice.description")}
-        >
-          <SettingsRow
-            title={t("services.voice.statusTitle")}
-            description={voiceStatus.description}
-            align="center"
-            controlAlign="end"
-          >
-            <span className="inline-flex items-center gap-2 text-sm font-medium">
-              <span
-                className={
-                  voiceStatus.configured
-                    ? "size-2 rounded-full bg-emerald-500"
-                    : "size-2 rounded-full bg-muted-foreground/40"
-                }
-                aria-hidden
-              />
-              {voiceStatus.label}
-            </span>
-          </SettingsRow>
-        </SettingsSection>
+      {/* OvertChat Feri: speech runs on the Mac, so only web search stays configurable. */}
+      {capabilities
+        .filter((capability) => capability.id !== "tts" && capability.id !== "stt")
+        .map((capability) => (
+          <CapabilitySection key={capability.id} capability={capability} />
+        ))}
+      {data && (
+        <SpeechSection ttsReady={configured("tts")} sttReady={configured("stt")} voice={data.voice} />
       )}
     </SettingsPage>
   );

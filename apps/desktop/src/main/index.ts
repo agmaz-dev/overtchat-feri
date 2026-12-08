@@ -11,6 +11,7 @@ import { flushSettings, loadSettings } from "./settings";
 import { getMainWindow, openMainWindow } from "./window";
 import { startUpdates } from "./updates";
 import { startSpeechService, stopSpeechService } from "./speech";
+import { switchTunnelOffAtStart } from "./tunnel";
 import { watchSideBrowserRequests } from "./side-browser";
 
 app.setName("OvertChat Feri");
@@ -63,6 +64,7 @@ if (!app.requestSingleInstanceLock()) {
     requestNotificationAccess();
     startUpdates();
     startSpeechService();
+    switchTunnelOffAtStart();
     watchSideBrowserRequests(getMainWindow);
 
     app.on("activate", () => {

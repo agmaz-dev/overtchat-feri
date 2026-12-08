@@ -31,7 +31,6 @@ import type {
   HostConnectorPairingRequest,
 } from "@overtchat/agent-bridge";
 import {
-  AGENT_PROVIDERS,
   agentProviderMetadata,
   isWindowsAgentPath,
 } from "@overtchat/agent-bridge";
@@ -42,7 +41,6 @@ import {
   projectAgentWorkspaceProviders,
   type AgentWorkspaceGroup,
 } from "@/lib/agents/workspaces";
-import { AGENT_PROVIDER_VISUALS } from "@/lib/agents/providerVisuals";
 import {
   useAgentConnections,
   useAgentProviderSnapshot,
@@ -66,6 +64,7 @@ import {
 import { AgentWorktreeRemovalDetails } from "@/components/agents/AgentWorktreeRemovalDetails";
 import { useAgentWorktreeInspection } from "@/lib/queries/agentWorkspaces";
 import { AddAgentWorkspaceDialog } from "./AddAgentWorkspaceDialog";
+import { AgentsOverview } from "@/components/settings/feri/AgentsOverview";
 
 type PendingDetach =
   | { type: "connector"; connector: HostConnectorListItem }
@@ -347,40 +346,7 @@ export function ConnectionsPanel({
             <BetaBadge className="text-[10px]" />
           </span>
         }
-        description={
-          <span className="inline-flex flex-wrap items-center gap-2">
-            <span>{t("connections.page.description")}</span>
-            <span
-              className="inline-flex items-center gap-1"
-              aria-label={t("connections.page.supportedAgentsLabel", {
-                providers: Object.values(AGENT_PROVIDERS)
-                  .map((provider) => provider.label)
-                  .join(", "),
-              })}
-            >
-              {Object.values(AGENT_PROVIDERS).map((provider) => {
-                const visual = AGENT_PROVIDER_VISUALS[provider.id];
-                return (
-                  <span
-                    key={provider.id}
-                    className={cn(
-                      "flex size-6 items-center justify-center rounded-md border bg-background",
-                      visual.darkSurface && "bg-zinc-950",
-                    )}
-                    title={provider.label}
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={visual.icon}
-                      alt=""
-                      className="size-4 object-contain"
-                    />
-                  </span>
-                );
-              })}
-            </span>
-          </span>
-        }
+        description={t("feri.agents.description")}
         action={
           onlineConnectors.length > 0 && workspaceGroups.length > 0 ? (
             <Button size="sm" onClick={() => openAddWorkspace(null)}>
@@ -389,6 +355,8 @@ export function ConnectionsPanel({
           ) : undefined
         }
       />
+
+      <AgentsOverview onPair={() => void createPairing(NEW_MACHINE_PAIRING, null)} />
 
       <SettingsSection
         title={

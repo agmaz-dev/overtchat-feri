@@ -24,6 +24,9 @@ export const IPC = {
   toggleBrowser: "desktop:toggle-browser",
   systemIdle: "desktop:system-idle",
   signInWithProvider: "desktop:sign-in-with-provider",
+  openInBrowser: "feri:open-in-browser",
+  tunnelState: "feri:tunnel-state",
+  tunnelSet: "feri:tunnel-set",
 } as const;
 
 export type ColorScheme = "light" | "dark";

@@ -56,7 +56,13 @@ export function getShellWindowState(): ShellWindowState {
   return { maximized: win?.isMaximized() ?? false, fullscreen: win?.isFullScreen() ?? false };
 }
 
+function opaqueBackground(): string {
+  return BACKGROUND[getColorScheme() ?? (nativeTheme.shouldUseDarkColors ? "dark" : "light")];
+}
+
 function backgroundColor(): string {
+  // Fully transparent on macOS so the vibrancy (glass sidebar) shows through.
+  if (isMac) return "#00000000";
   return BACKGROUND[getColorScheme() ?? (nativeTheme.shouldUseDarkColors ? "dark" : "light")];
 }
 
@@ -150,7 +156,7 @@ function guardContents(contents: WebContents, home: string): void {
           height: 760,
           minWidth: 420,
           minHeight: 320,
-          backgroundColor: backgroundColor(),
+          backgroundColor: opaqueBackground(),
           webPreferences: secureWebPreferences(false),
         },
       };
@@ -180,6 +186,8 @@ function createWindow(): BrowserWindow {
     ...(isMac
       ? {
           titleBarStyle: "hidden" as const,
+          vibrancy: "sidebar" as const,
+          visualEffectState: "active" as const,
           trafficLightPosition: {
             x: TRAFFIC_LIGHTS_X,
             y: Math.round((TITLEBAR_HEIGHT - TRAFFIC_LIGHTS_HEIGHT) / 2),

@@ -21,6 +21,8 @@ import {
 } from "@/components/ui/select";
 import { SettingsChoiceGroup } from "../SettingsChoiceGroup";
 import { AccentPicker } from "./AccentPicker";
+import { DEFAULT_ACCENT_ID, resolveAccentId } from "@overtchat/shared";
+import { ACCENT_STORAGE_KEY } from "@/lib/accent";
 import { AgentAlertsSection } from "./AgentAlertsSection";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -43,10 +45,6 @@ import {
   DEFAULT_SESSION_COST_ENABLED,
   SESSION_COST_STORAGE_KEY,
 } from "@/lib/chat/session-cost";
-import {
-  DEFAULT_EXPAND_ACTIVITY,
-  EXPAND_ACTIVITY_STORAGE_KEY,
-} from "@/lib/chat/activity-expansion";
 
 type ThemeValue = "light" | "dark" | "system";
 
@@ -85,10 +83,8 @@ export function GeneralForm() {
     SESSION_COST_STORAGE_KEY,
     DEFAULT_SESSION_COST_ENABLED,
   );
-  const [expandActivity, setExpandActivity] = useLocalStorage<boolean>(
-    EXPAND_ACTIVITY_STORAGE_KEY,
-    DEFAULT_EXPAND_ACTIVITY,
-  );
+  const [storedAccent] = useLocalStorage(ACCENT_STORAGE_KEY, DEFAULT_ACCENT_ID);
+  const accentId = resolveAccentId(mounted ? storedAccent : DEFAULT_ACCENT_ID);
   const [fontId, setFontId] = useLocalStorage<FontId>(
     FONT_STORAGE_KEY,
     DEFAULT_FONT_ID,
@@ -148,7 +144,9 @@ export function GeneralForm() {
 
         <SettingsRow
           title={t("settings.appearance.accent.title")}
-          description={t("settings.appearance.accent.description")}
+          description={t("settings.appearance.accent.selected", {
+            name: t(`accent.${accentId}`),
+          })}
           controlAlign="end"
         >
           <AccentPicker />
@@ -222,22 +220,6 @@ export function GeneralForm() {
         title={t("settings.general.messages.title")}
         description={t("settings.general.messages.description")}
       >
-        <SettingsRow
-          title={t("settings.general.messages.expandActivity.title")}
-          description={t("settings.general.messages.expandActivity.description")}
-          htmlFor="expand-activity"
-          align="center"
-          controlAlign="end"
-          layout="toggle"
-        >
-          <Switch
-            id="expand-activity"
-            checked={expandActivity}
-            onCheckedChange={(next) => setExpandActivity(next)}
-            aria-label={t("settings.general.messages.expandActivity.title")}
-          />
-        </SettingsRow>
-
         <SettingsRow
           title={t("settings.general.messages.messageStats.title")}
           description={t("settings.general.messages.messageStats.description")}

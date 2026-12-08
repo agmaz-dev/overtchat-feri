@@ -70,11 +70,7 @@ import { GmailStep } from "./GmailStep";
 import { ScheduledTaskStep } from "./ScheduledTaskStep";
 import { ThinkingContent } from "./ThinkingContent";
 import { serverUrl } from "@/lib/api-url";
-import { useLocalStorage } from "@/lib/useLocalStorage";
-import {
-  DEFAULT_EXPAND_ACTIVITY,
-  EXPAND_ACTIVITY_STORAGE_KEY,
-} from "@/lib/chat/activity-expansion";
+import { DEFAULT_EXPAND_ACTIVITY } from "@/lib/chat/activity-expansion";
 
 type ReasoningPart = { type: "reasoning"; text: string; state?: string };
 export type ActivityPart =
@@ -138,13 +134,9 @@ export function ChainOfThought({
   active: boolean;
 }) {
   const { t } = useTranslation();
-  const [expandByDefault] = useLocalStorage<boolean>(
-    EXPAND_ACTIVITY_STORAGE_KEY,
-    DEFAULT_EXPAND_ACTIVITY,
-  );
-  // A click wins; until then the device preference decides, live.
+  // Steps always start collapsed (Feri: the setting was removed); a click opens them.
   const [toggled, setToggled] = useState<boolean | null>(null);
-  const open = toggled ?? expandByDefault;
+  const open = toggled ?? DEFAULT_EXPAND_ACTIVITY;
   const [duration, setDuration] = useState(0);
   const startedAtRef = useRef<number | null>(null);
   const settledRef = useRef(false);
@@ -251,7 +243,7 @@ export function ChainOfThought({
                 part={part}
                 isLast={i === steps.length - 1}
                 collapseThoughts={collapseThoughts}
-                expandByDefault={expandByDefault}
+                expandByDefault={DEFAULT_EXPAND_ACTIVITY}
               />
             ))}
           </div>

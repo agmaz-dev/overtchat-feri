@@ -43,6 +43,7 @@ export const settings = {
     accent: {
       title: "Accent color",
       description: "Tint the interface on this device. Olive is the default.",
+      selected: "Bold colour for buttons, switches and selection. Selected: {{name}}.",
     },
     font: {
       title: "Interface font",
@@ -93,6 +94,9 @@ export const settings = {
       security: "Security",
       data: "Data",
       models: "Models",
+      localModels: "Local models",
+      finetuning: "Fine-tuning",
+      remote: "Remote access",
       services: "Services",
       agents: "Agents",
       users: "Users",

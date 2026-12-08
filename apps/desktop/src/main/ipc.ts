@@ -21,7 +21,8 @@ import { exchangeSignInCode } from "./auth";
 import { applyBadge } from "./badge";
 import { signInWithBrowser } from "./browser-sign-in";
 import { applyColorScheme, getMainWindow, getShellWindowState, isAppSender, restartUi, revealWindow } from "./window";
-import { toggleSideBrowser } from "./side-browser";
+import { showInSideBrowser, toggleSideBrowser } from "./side-browser";
+import { setTunnel, tunnelState } from "./tunnel";
 import { checkDesktopUpdates, desktopUpdates, downloadDesktopUpdate, installDesktopUpdate, setUpdateOrigin } from "./updates";
 
 function fromApp(event: IpcMainInvokeEvent | IpcMainEvent): boolean {
@@ -144,6 +145,13 @@ export function registerIpc(): void {
     const win = getMainWindow();
     if (win) toggleSideBrowser(win);
   });
+  handle(IPC.openInBrowser, (url: unknown) => {
+    const win = getMainWindow();
+    if (!win || typeof url !== "string" || !/^https:\/\//.test(url)) return;
+    showInSideBrowser(win, url);
+  });
+  handle(IPC.tunnelState, () => tunnelState());
+  handle(IPC.tunnelSet, (enabled: unknown) => setTunnel(enabled === true));
   handle(IPC.systemIdle, () => powerMonitor.getSystemIdleTime());
   handle(IPC.signInWithProvider, signInWithProvider);
   ipcMain.on(IPC.theme, (event, scheme: ColorScheme) => {

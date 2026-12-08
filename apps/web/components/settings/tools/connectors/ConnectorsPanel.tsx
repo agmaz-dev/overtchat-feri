@@ -24,6 +24,7 @@ import { ConnectGoogleDialog } from "./ConnectGoogleDialog";
 import { GoogleAccessDialog } from "./GoogleAccessDialog";
 import { ToolAccessChoice } from "../ToolAccessChoice";
 import { INTEGRATION_DISPLAY, integrationNames } from "./integration-display";
+import { FeriConnectors } from "@/components/settings/feri/FeriConnectors";
 
 /**
  * Who sends an email a model wrote. "Ask first", the default, leaves it to
@@ -53,6 +54,7 @@ export function ConnectorsPanel({ isAdmin }: { isAdmin: boolean }) {
       ) : (
         <GoogleAccount integrations={google} isAdmin={isAdmin} />
       )}
+      {isAdmin && <FeriConnectors />}
     </SettingsSection>
   );
 }

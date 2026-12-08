@@ -49,6 +49,7 @@ export const settings: Translation["settings"] = {
       title: "Couleur d’accentuation",
       description:
         "Teinte l’interface sur cet appareil. Olive est la valeur par défaut.",
+      selected: "Couleur vive pour les boutons, interrupteurs et la sélection. Choisie : {{name}}.",
     },
     font: {
       title: "Police de l’interface",
@@ -100,6 +101,9 @@ export const settings: Translation["settings"] = {
       security: "Sécurité",
       data: "Données",
       models: "Modèles",
+      localModels: "Modèles locaux",
+      finetuning: "Ajustement fin",
+      remote: "Accès à distance",
       services: "Services",
       agents: "Agents",
       users: "Utilisateurs",

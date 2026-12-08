@@ -1,21 +1,17 @@
 import {
   createRoute,
   lazyRouteComponent,
-  Link,
   Outlet,
   redirect,
 } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { Activity, FolderPlus, SquareTerminal } from "lucide-react";
+import { ChartColumn } from "lucide-react";
+import { TeamView } from "@/components/feri/TeamView";
 import {
   isAgentProviderId,
   type AgentConnectionListItem,
 } from "@overtchat/agent-bridge";
-import { i18n } from "@overtchat/shared/i18n";
 import { SidebarToggle } from "@/components/SidebarToggle";
-import { buttonVariants } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-import { recentAgentSetups } from "@/lib/agents/setups";
 import { agentSessionDisplayTitle } from "@/lib/agents/sidebar";
 import { agentHostLabel } from "@/lib/agents/workspaces";
 import { agentConnectionListQuery } from "@/lib/queries/agentConnections";
@@ -61,19 +57,8 @@ export const agentsHomeRoute = createRoute({
   beforeLoad: ({ context }) => {
     if (!context.isAdmin) throw redirect({ to: "/" });
   },
-  loader: async ({ context }) => {
-    const connections = await context.queryClient.ensureQueryData(
-      agentConnectionListQuery,
-    );
-    const [setup] = recentAgentSetups(connections, i18n.t);
-    if (setup) {
-      throw redirect({
-        to: "/agents/new",
-        search: { workspaceId: setup.workspaceId, provider: setup.provider },
-        replace: true,
-      });
-    }
-  },
+  // OvertChat Feri: the Agents home is the team view.
+  loader: ({ context }) => context.queryClient.ensureQueryData(agentConnectionListQuery),
   gcTime: 0,
   pendingComponent: AppPending,
   component: function AgentsHomePage() {
@@ -84,22 +69,7 @@ export const agentsHomeRoute = createRoute({
           <SidebarToggle />
           <span className="text-sm font-medium">{t("app.pages.agents.title")}</span>
         </header>
-        <div className="flex flex-1 items-center justify-center px-6 text-center">
-          <div className="max-w-sm">
-            <SquareTerminal aria-hidden="true" className="mx-auto size-8 text-muted-foreground" />
-            <h1 className="mt-3 text-xl font-semibold tracking-tight">{t("app.pages.agents.emptyTitle")}</h1>
-            <p className="mt-2 text-sm text-muted-foreground">
-              {t("app.pages.agents.emptyDescription")}
-            </p>
-            <Link
-              to="/settings/connections"
-              search={{ add: "1" }}
-              className={cn(buttonVariants(), "mt-5")}
-            >
-              <FolderPlus /> {t("app.pages.agents.addWorkspace")}
-            </Link>
-          </div>
-        </div>
+        <TeamView />
       </div>
     );
   },
@@ -304,7 +274,7 @@ export const activityRoute = createRoute({
       <div className="flex h-full flex-col overflow-hidden">
         <header data-titlebar className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
           <SidebarToggle />
-          <Activity className="size-4 text-muted-foreground" />
+          <ChartColumn className="size-4 text-muted-foreground" />
           <span className="text-sm font-semibold">{t("app.pages.activity.title")}</span>
         </header>
         <div className="flex-1 overflow-y-auto">
@@ -319,9 +289,10 @@ export const activityIndexRoute = createRoute({
   getParentRoute: () => activityRoute,
   path: "/",
   pendingComponent: ActivityPending,
+  // OvertChat Feri: the usage page replaces the leaderboard.
   component: lazyRouteComponent(
-    () => import("@/components/activity/ActivityLeaderboard"),
-    "ActivityLeaderboard",
+    () => import("@/components/feri/UsagePage"),
+    "UsagePage",
   ),
 });
 

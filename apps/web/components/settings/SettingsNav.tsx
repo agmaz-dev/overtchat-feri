@@ -5,11 +5,14 @@ import { useTranslation } from "react-i18next";
 import {
   Bot,
   Brain,
+  Cloud,
   Cpu,
+  HardDrive,
   Database,
   KeyRound,
   ServerCog,
   Settings2,
+  SlidersHorizontal,
   UserRound,
   Users,
   Wrench,
@@ -36,6 +39,9 @@ type SettingsPath =
   | "/settings/account"
   | "/settings/data"
   | "/settings/models"
+  | "/settings/local-models"
+  | "/settings/finetuning"
+  | "/settings/remote"
   | "/settings/services"
   | "/settings/connections"
   | "/settings/users";
@@ -48,6 +54,9 @@ type NavItemId =
   | "security"
   | "data"
   | "models"
+  | "localModels"
+  | "finetuning"
+  | "remote"
   | "services"
   | "agents"
   | "users";
@@ -80,11 +89,14 @@ const ACCOUNT_ITEMS: Item[] = [
 
 const ADMIN_ITEMS: Item[] = [
   { id: "models", href: "/settings/models", icon: Cpu },
+  { id: "localModels", href: "/settings/local-models", icon: HardDrive },
+  { id: "finetuning", href: "/settings/finetuning", icon: SlidersHorizontal },
   {
     id: "services",
     href: "/settings/services",
     icon: ServerCog,
   },
+  { id: "remote", href: "/settings/remote", icon: Cloud },
   {
     id: "agents",
     href: "/settings/connections",

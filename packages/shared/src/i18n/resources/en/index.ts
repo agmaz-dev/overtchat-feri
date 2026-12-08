@@ -8,6 +8,7 @@ import { chat } from "./chat";
 import { common } from "./common";
 import { connections } from "./connections";
 import { data } from "./data";
+import { feri } from "./feri";
 import { library } from "./library";
 import { models } from "./models";
 import { personalization } from "./personalization";
@@ -35,6 +36,7 @@ export const en = {
   common,
   connections,
   data,
+  feri,
   library,
   models,
   personalization,

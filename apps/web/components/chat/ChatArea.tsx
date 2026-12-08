@@ -56,6 +56,7 @@ import {
 } from "@/lib/queries/chats";
 import { useChatReplyAlert } from "@/lib/notifications/useChatReplyAlert";
 import { useLocalStorage } from "@/lib/useLocalStorage";
+import { LIVE_VOICE_STORAGE_KEY } from "@/lib/feri/preferences";
 import { useSpeech } from "@/lib/useSpeech";
 import {
   DEFAULT_WEB_SEARCH_ENABLED,
@@ -107,6 +108,7 @@ import { AlertsIntro } from "@/components/AlertsIntro";
 import { toast } from "@/components/ui/toast";
 import { ChatFilesPanel } from "./ChatFiles";
 import { ChatHeader } from "./ChatHeader";
+import { ModelPicker } from "@/components/ModelPicker";
 import { DocumentPanel } from "./DocumentPanel";
 import { DocumentPanelProvider } from "./DocumentPanelContext";
 import { FilePanel } from "./FilePanel";
@@ -284,6 +286,8 @@ export function ChatArea({
   const isNewRef = useRef(isNew ?? false);
   const composerRef = useRef<ComposerHandle>(null);
   const voiceSessionRef = useRef<RealtimeVoiceSessionHandle>(null);
+  // OvertChat Feri: Settings → Services → Live voice.
+  const [liveVoiceEnabled] = useLocalStorage<boolean>(LIVE_VOICE_STORAGE_KEY, true);
 
   useEffect(() => {
     if (!configured || !shouldAutofocusComposer()) return;
@@ -959,7 +963,7 @@ export function ChatArea({
       reasoningLevel={reasoningLevel}
       voiceInstalled={voiceCapability?.installed ?? false}
       voiceEligible={!temporary}
-      voiceAvailable={Boolean(voiceCapability?.available && configured)}
+      voiceAvailable={Boolean(voiceCapability?.available && configured && liveVoiceEnabled)}
       voiceActive={voiceActive}
       voiceUnavailableReason={
         !configured
@@ -1069,6 +1073,17 @@ export function ChatArea({
         showTempToggle={canToggleTemporary}
         temporary={temporary}
         onToggleTemporary={() => setTemporary((t) => !t)}
+        modelSlot={
+          <ModelPicker
+            models={models}
+            selectedId={selectedId}
+            onSelect={handleSelectModel}
+            reasoningControls={undefined}
+            reasoningLevel={reasoningLevel}
+            onSelectReasoningLevel={() => undefined}
+            placement="header"
+          />
+        }
       />
 
       <MiniSpeechPlayer speech={speech} isAdmin={isAdmin} />

@@ -25,8 +25,11 @@ export function ChatHeader({
   shareChatId,
   sharingDisabled,
   files,
+  modelSlot,
 }: {
   title: string | null;
+  /** OvertChat Feri: the model picker, right next to the title. */
+  modelSlot?: React.ReactNode;
   /** Shown as a breadcrumb before the title for chats in a project. */
   project?: { id: string; name: string };
   /** The scheduled task whose run started the chat: a way back to its page. */
@@ -95,6 +98,7 @@ export function ChatHeader({
             {title}
           </h1>
         )}
+        {modelSlot && <div className="ml-1 flex min-w-0 shrink items-center">{modelSlot}</div>}
       </div>
       <div className="flex shrink-0 items-center">
         {desktopBridge()?.toggleBrowser && (
@@ -104,8 +108,8 @@ export function ChatHeader({
             size="icon-sm"
             className="rounded-full"
             onClick={() => void desktopBridge()?.toggleBrowser?.()}
-            aria-label="Browser rechts öffnen oder schließen"
-            title="Browser rechts öffnen oder schließen"
+            aria-label={t("feri.chat.browserToggle")}
+            title={t("feri.chat.browserToggle")}
           >
             <PanelRight />
           </Button>

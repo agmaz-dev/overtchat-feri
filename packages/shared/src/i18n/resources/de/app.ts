@@ -53,7 +53,7 @@ export const app: Translation["app"] = {
       description: "Dateien aus deinen gespeicherten Chats. Nutze sie in jedem Chat über „Aus Bibliothek hinzufügen“ erneut.",
     },
     activity: {
-      title: "Aktivität",
+      title: "Nutzung",
     },
     settings: {
       title: "Einstellungen",

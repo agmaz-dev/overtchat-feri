@@ -1,0 +1,245 @@
+"use client";
+
+import { useCallback } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiUrl } from "@/lib/api-url";
+import { adminModelConfigsQuery } from "@/lib/queries/modelConfigs";
+
+/** OvertChat Feri: browser side of the local AI service on the Mac. */
+
+export class LocalAiError extends Error {
+  constructor(message: string, readonly offline = false) {
+    super(message);
+  }
+}
+
+export async function localAi<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(apiUrl(`/api/feri/local-ai/${path}`), {
+    ...init,
+    headers: init.body instanceof Blob || init.body instanceof ArrayBuffer
+      ? init.headers
+      : { "Content-Type": "application/json", ...init.headers },
+  });
+  const data = (await response.json().catch(() => ({}))) as { error?: unknown } & T;
+  if (!response.ok) {
+    const error = data?.error;
+    const message = typeof error === "string" ? error : (error as { message?: string })?.message ?? response.statusText;
+    throw new LocalAiError(message, response.status === 503 || message === "offline");
+  }
+  return data;
+}
+
+export const post = <T>(path: string, body?: unknown) =>
+  localAi<T>(path, { method: "POST", body: JSON.stringify(body ?? {}) });
+
+export interface SystemInfo {
+  device: string;
+  memoryGb: number;
+  aiMemoryGb: number;
+  llamaCpp: boolean;
+}
+
+export interface LocalModel {
+  id: string;
+  name: string;
+  path: string;
+  format: "mlx" | "gguf";
+  sizeBytes: number;
+  capabilities: string;
+}
+
+export interface Download {
+  id: string;
+  repo: string;
+  name: string;
+  format: string;
+  status: "starting" | "downloading" | "done" | "error";
+  done: number;
+  total: number;
+  error: string | null;
+  path: string;
+}
+
+export interface TunedModel {
+  name: string;
+  base: string;
+  baseName: string;
+  examples: number;
+  strength: string;
+  created: string;
+  stoppedAt: number | null;
+  early: boolean;
+  bestVal: number | null;
+  path: string;
+  sizeBytes: number;
+}
+
+export interface Upload {
+  id: string;
+  name: string;
+  count: number;
+  unit: "examples" | "sections";
+}
+
+export interface TrainingState {
+  status: "idle" | "running" | "paused" | "stopping" | "discarded" | "fusing" | "done" | "error" | "cancelled";
+  name?: string;
+  base?: string;
+  baseName?: string;
+  strength?: string;
+  examples?: number;
+  iters?: number;
+  iter?: number;
+  etaSeconds?: number | null;
+  valLosses?: [number, number][];
+  bestVal?: number | null;
+  message?: string | null;
+  result?: { path: string; name: string } | null;
+  uploads: Upload[];
+}
+
+export interface RegisteredModel {
+  id: string;
+  path: string;
+  label: string;
+}
+
+const keys = {
+  system: ["feri", "local", "system"] as const,
+  models: ["feri", "local", "models"] as const,
+  tuned: ["feri", "local", "tuned"] as const,
+  training: ["feri", "local", "training"] as const,
+  registered: ["feri", "local", "registered"] as const,
+};
+
+export function useLocalSystem() {
+  return useQuery({ queryKey: keys.system, queryFn: () => localAi<SystemInfo>("system"), retry: false, staleTime: 600_000 });
+}
+
+export function useLocalModels() {
+  return useQuery({
+    queryKey: keys.models,
+    queryFn: () => localAi<{ models: LocalModel[]; downloads: Download[] }>("models"),
+    retry: false,
+    refetchInterval: (query) =>
+      query.state.data?.downloads.some((d) => d.status === "starting" || d.status === "downloading") ? 1500 : false,
+  });
+}
+
+export function useTunedModels() {
+  return useQuery({ queryKey: keys.tuned, queryFn: () => localAi<{ models: TunedModel[] }>("tuned"), retry: false });
+}
+
+const ACTIVE = new Set(["running", "paused", "stopping", "fusing"]);
+
+export function useTraining() {
+  return useQuery({
+    queryKey: keys.training,
+    queryFn: () => localAi<TrainingState>("training"),
+    retry: false,
+    refetchInterval: (query) => (ACTIVE.has(query.state.data?.status ?? "") ? 2000 : false),
+  });
+}
+
+export function isTrainingActive(state: TrainingState | undefined): boolean {
+  return ACTIVE.has(state?.status ?? "");
+}
+
+export function useRegisteredModels() {
+  return useQuery({
+    queryKey: keys.registered,
+    queryFn: async () => {
+      const response = await fetch(apiUrl("/api/feri/local-ai/register"));
+      if (!response.ok) return [] as RegisteredModel[];
+      return ((await response.json()) as { registered: RegisteredModel[] }).registered;
+    },
+  });
+}
+
+export function useLocalAiRefresh() {
+  const client = useQueryClient();
+  return useCallback((...which: (keyof typeof keys)[]) => {
+    for (const key of which.length ? which : (Object.keys(keys) as (keyof typeof keys)[])) {
+      void client.invalidateQueries({ queryKey: keys[key] });
+    }
+    if (!which.length || which.includes("registered")) {
+      void client.invalidateQueries({ queryKey: adminModelConfigsQuery.queryKey });
+    }
+  }, [client]);
+}
+
+export async function registerLocalModel(input: { path: string; label: string; vision?: boolean; thinking?: boolean }) {
+  const response = await fetch(apiUrl("/api/feri/local-ai/register"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) throw new LocalAiError(response.statusText);
+}
+
+export async function unregisterLocalModel(path: string) {
+  await fetch(apiUrl("/api/feri/local-ai/register"), {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+}
+
+export function formatGb(bytes: number): string {
+  const gb = bytes / 1024 ** 3;
+  if (gb < 1) return `${Math.max(0.1, Math.round(gb * 10) / 10).toLocaleString("de-DE")} GB`;
+  return `${Math.round(gb).toLocaleString("de-DE")} GB`;
+}
+
+/** Curated models with their 4-bit sizes. Repo ids checked on Hugging Face. */
+export interface CatalogModel {
+  ini: string;
+  name: string;
+  org: string;
+  mlx: string;
+  gguf: string;
+  caps: string;
+  gb: number;
+}
+
+export const CATALOG: CatalogModel[] = [
+  { ini: "LL", name: "Llama 3.2 3B", org: "Meta", mlx: "mlx-community/Llama-3.2-3B-Instruct-4bit", gguf: "unsloth/Llama-3.2-3B-Instruct-GGUF", caps: "t", gb: 1.8 },
+  { ini: "QW", name: "Qwen3 4B", org: "Qwen", mlx: "mlx-community/Qwen3-4B-4bit", gguf: "unsloth/Qwen3-4B-GGUF", caps: "tdc", gb: 2.3 },
+  { ini: "QW", name: "Qwen2.5 VL 7B", org: "Qwen", mlx: "mlx-community/Qwen2.5-VL-7B-Instruct-4bit", gguf: "unsloth/Qwen2.5-VL-7B-Instruct-GGUF", caps: "vt", gb: 5 },
+  { ini: "GE", name: "Gemma 3 12B", org: "Google", mlx: "mlx-community/gemma-3-12b-it-4bit", gguf: "unsloth/gemma-3-12b-it-GGUF", caps: "vt", gb: 7 },
+  { ini: "OA", name: "gpt-oss 20B", org: "OpenAI", mlx: "mlx-community/gpt-oss-20b-MXFP4-Q8", gguf: "unsloth/gpt-oss-20b-GGUF", caps: "tdc", gb: 12 },
+  { ini: "MI", name: "Mistral Small 3.2 24B", org: "Mistral", mlx: "mlx-community/Mistral-Small-3.2-24B-Instruct-2506-4bit", gguf: "unsloth/Mistral-Small-3.2-24B-Instruct-2506-GGUF", caps: "vt", gb: 14 },
+  { ini: "GE", name: "Gemma 3 27B", org: "Google", mlx: "mlx-community/gemma-3-27b-it-4bit", gguf: "unsloth/gemma-3-27b-it-GGUF", caps: "vt", gb: 16 },
+  { ini: "QW", name: "Qwen3 30B A3B", org: "Qwen", mlx: "mlx-community/Qwen3-30B-A3B-4bit", gguf: "unsloth/Qwen3-30B-A3B-GGUF", caps: "tdc", gb: 17 },
+  { ini: "QC", name: "Qwen3 Coder 30B", org: "Qwen", mlx: "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit", gguf: "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF", caps: "tc", gb: 17 },
+  { ini: "OA", name: "gpt-oss 120B", org: "OpenAI", mlx: "mlx-community/gpt-oss-120b-MXFP4-Q8", gguf: "unsloth/gpt-oss-120b-GGUF", caps: "tdc", gb: 63 },
+];
+
+/** A model fits when it leaves headroom in the memory available for AI. */
+export function fitsMemory(gb: number, aiMemoryGb: number | undefined): boolean {
+  return aiMemoryGb ? gb <= aiMemoryGb * 0.85 : true;
+}
+
+/** Best models for this machine: the three largest that still fit. */
+export function recommended(aiMemoryGb: number | undefined): CatalogModel[] {
+  return CATALOG.filter((m) => fitsMemory(m.gb, aiMemoryGb)).slice(-3).reverse();
+}
+
+/** Rough size of a model from its name, e.g. "Qwen3-30B-A3B-4bit" → 17 GB. */
+export function estimateGb(id: string): number | null {
+  const match = /(\d+(?:\.\d+)?)\s*[bB](?![a-z])/.exec(id.replace(/A\d+B/i, ""));
+  if (!match) return null;
+  const params = parseFloat(match[1]);
+  const bits = /8bit|q8/i.test(id) ? 8 : /6bit|q6/i.test(id) ? 6 : /bf16|fp16|f16/i.test(id) ? 16 : 4.5;
+  return Math.max(0.1, Math.round(((params * bits) / 8) * 1.05 * 10) / 10);
+}
+
+export function guessCapabilities(id: string, pipeline?: string, tags: string[] = []): string {
+  const text = `${id} ${tags.join(" ")}`.toLowerCase();
+  let caps = "";
+  if (pipeline === "image-text-to-text" || /vl|vision|gemma-3-(4|12|27)b|llava|pixtral/.test(text)) caps += "v";
+  if (/instruct|chat|-it|qwen3|gpt-oss|mistral|llama-3|gemma/.test(text)) caps += "t";
+  if (/qwen3(?!-coder)|gpt-oss|r1|reason|think|magistral/.test(text)) caps += "d";
+  if (/cod(e|er|ex|ing)|devstral/.test(text)) caps += "c";
+  return caps;
+}

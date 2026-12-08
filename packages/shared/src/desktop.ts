@@ -76,4 +76,17 @@ export interface DesktopBridge {
    * the app. Settles when the browser hands back or the user starts over.
    */
   signInWithProvider?(): Promise<DesktopSignInResult>;
+  /** OvertChat Feri: opens an address in the browser panel beside the chat. */
+  openInBrowser?(url: string): Promise<void>;
+  /** OvertChat Feri: the Cloudflare tunnel for remote access. Off at every start. */
+  tunnel?: {
+    getState(): Promise<DesktopTunnelState>;
+    setEnabled(enabled: boolean): Promise<DesktopTunnelState>;
+  };
+}
+
+/** OvertChat Feri: whether the remote access tunnel runs. */
+export interface DesktopTunnelState {
+  installed: boolean;
+  running: boolean;
 }

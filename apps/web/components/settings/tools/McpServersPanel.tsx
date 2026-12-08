@@ -82,8 +82,8 @@ export function McpServersPanel() {
   return (
     <>
       <SettingsSection
-        title={t("tools.mcp.manage.title")}
-        description={t("tools.mcp.manage.description")}
+        title={t("feri.tools.mcpTitle")}
+        description={t("feri.tools.mcpDescription")}
         action={
           <Button render={<Link to="/settings/tools/mcp/new" />} size="sm">
             <Plus /> {t("tools.mcp.manage.addServer")}

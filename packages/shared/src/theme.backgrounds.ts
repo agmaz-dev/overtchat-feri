@@ -6,66 +6,58 @@ import type { AccentId } from "./theme/tokens";
 export const accentBackgrounds: Record<AccentId, { light: string; dark: string }> = {
   "olive": {
     "light": "#fcfdfa",
-    "dark": "#0f1009"
+    "dark": "#090e04"
   },
   "green": {
     "light": "#fbfdfb",
-    "dark": "#0b110c"
+    "dark": "#031006"
   },
   "teal": {
-    "light": "#fafdfd",
-    "dark": "#081110"
+    "light": "#f9fdfd",
+    "dark": "#010f0f"
   },
   "blue": {
-    "light": "#fbfdff",
-    "dark": "#0b1015"
+    "light": "#fbfcff",
+    "dark": "#050c1a"
   },
   "violet": {
     "light": "#fdfcff",
-    "dark": "#100e15"
+    "dark": "#0e0918"
   },
   "rose": {
     "light": "#fffbfc",
-    "dark": "#140d10"
-  },
-  "amber": {
-    "light": "#fefcf9",
-    "dark": "#130f09"
+    "dark": "#17060c"
   },
   "neutral": {
     "light": "#fcfcfc",
-    "dark": "#0f0f0f"
-  },
-  "sand": {
-    "light": "#fefcfa",
-    "dark": "#140e09"
+    "dark": "#0c0c0c"
   },
   "sky": {
     "light": "#fafdff",
-    "dark": "#091114"
+    "dark": "#020e16"
   },
   "indigo": {
-    "light": "#fbfcff",
-    "dark": "#0e0f16"
+    "light": "#fcfcff",
+    "dark": "#090b1a"
   },
   "lilac": {
-    "light": "#fefcfe",
-    "dark": "#120d13"
-  },
-  "coral": {
-    "light": "#fffbfb",
-    "dark": "#150d0c"
+    "light": "#fdfcfe",
+    "dark": "#110815"
   },
   "mint": {
     "light": "#fafdfc",
-    "dark": "#0a110e"
+    "dark": "#02100a"
   },
   "plum": {
     "light": "#fefbfd",
-    "dark": "#140d11"
+    "dark": "#150710"
   },
   "graphite": {
-    "light": "#fafdff",
-    "dark": "#0b1015"
+    "light": "#fbfdff",
+    "dark": "#0a0c0f"
+  },
+  "anthrazit": {
+    "light": "#fcfcfc",
+    "dark": "#131313"
   }
 };

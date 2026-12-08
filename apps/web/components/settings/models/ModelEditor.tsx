@@ -2,7 +2,6 @@
 
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import type { ModelCapabilities } from "@overtchat/shared";
 import { ArrowLeft } from "lucide-react";
@@ -256,14 +255,6 @@ export function ModelEditor({ modelId, duplicateOf }: ModelEditorProps) {
     detectedContextWindow === undefined
       ? (draft.discoveredContextWindow ?? catalogContextWindow)
       : (detectedContextWindow ?? catalogContextWindow);
-  const capabilitiesHint =
-    detectedCapabilities === undefined
-      ? (draft.discoveredCapabilities ??
-        catalogCapabilities ??
-        (stillEditingOriginalConnection
-          ? existing?.resolvedCapabilities
-          : undefined))
-      : (detectedCapabilities ?? catalogCapabilities);
   const catalogPricingHint =
     catalogPricing === undefined
       ? stillEditingOriginalConnection
@@ -632,26 +623,6 @@ export function ModelEditor({ modelId, duplicateOf }: ModelEditorProps) {
           {!isImage && !several && (
             <>
               <SettingsRow
-                title={t("models.editor.toolCallingTitle")}
-                description={toolCallingDescription(capabilitiesHint, t)}
-                align="center"
-                controlAlign="end"
-                layout="toggle"
-              >
-                <Switch
-                  checked={draft.toolCallingEnabled}
-                  onCheckedChange={(next) =>
-                    setDraft((d) => ({ ...d, toolCallingEnabled: next }))
-                  }
-                  aria-label={
-                    draft.toolCallingEnabled
-                      ? t("models.editor.toolCallingDisableLabel")
-                      : t("models.editor.toolCallingEnableLabel")
-                  }
-                />
-              </SettingsRow>
-
-              <SettingsRow
                 title={t("models.editor.testConnectionTitle")}
                 description={
                   draft.toolCallingEnabled
@@ -949,17 +920,4 @@ function parsePricingDraft(pricing: ModelPricingDraft): ModelPricing | null {
     number,
   ];
   return { input, output, cacheRead, cacheWrite };
-}
-
-function toolCallingDescription(
-  capabilities: ModelCapabilities | null | undefined,
-  t: TFunction,
-): string {
-  if (capabilities?.toolCalling === true) {
-    return t("models.editor.toolCallingSupported");
-  }
-  if (capabilities?.toolCalling === false) {
-    return t("models.editor.toolCallingUnsupported");
-  }
-  return t("models.editor.toolCallingUnknown");
 }

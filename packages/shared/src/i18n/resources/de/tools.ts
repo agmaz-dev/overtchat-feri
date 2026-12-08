@@ -151,7 +151,7 @@ export const tools: Translation["tools"] = {
       availableToLabel: "Verfügbar für {{name}}",
       availability: {
         everyone: "Alle",
-        admins: "Nur Admins",
+        admins: "Immer aktiv",
         disabled: "Deaktiviert",
       },
       availabilityErrorTitle: "Verfügbarkeit des MCP-Servers konnte nicht geändert werden",
