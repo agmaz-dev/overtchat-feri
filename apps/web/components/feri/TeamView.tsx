@@ -4,8 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, ChevronDown, FolderOpen, FolderPlus, Globe, Loader2, Monitor, Plus, Square, Users, Volume2 } from "lucide-react";
+import { ArrowUp, ChevronDown, FolderOpen, FolderPlus, Globe, Loader2, Monitor, Plus, Square, Users, Volume2, Coins } from "lucide-react";
 import { Radio } from "@base-ui/react/radio";
+import { Popover } from "@base-ui/react/popover";
+import { formatInteger } from "@/lib/chat/stats";
 import { Streamdown } from "streamdown";
 import { MESSAGE_MARKDOWN_PLUGINS } from "@/lib/chat/markdown";
 import { stripMarkdown } from "@/lib/chat/message";
@@ -231,6 +233,7 @@ export function TeamView() {
           </select>
         )}
         <div className="ml-auto flex min-w-0 items-center gap-1.5">
+          {!empty && <TeamUsage runs={runs} />}
           {!empty && (
             <Button variant="ghost" size="sm" onClick={() => setShowMembers(!showMembers)}>
               <Users data-icon="inline-start" />
@@ -513,8 +516,9 @@ function Reply({
         {m.status === "done" && m.result && (
           <div className="select-text">
             <Markdown>{m.result}</Markdown>
-            <div className="-ml-1.5 mt-1 flex">
+            <div className="-ml-1.5 mt-1 flex items-center gap-1">
               <SpeakButton id={id} text={m.result} speech={speech} />
+              <ReplyTokens member={m} helpers={helpers} />
             </div>
           </div>
         )}
@@ -595,5 +599,102 @@ function SpeakButton({ id, text, speech }: { id: string; text: string; speech: S
         )
       }
     />
+  );
+}
+
+/** Tokens of one answer; a lead's answer includes what its helpers used for it. */
+function ReplyTokens({ member, helpers }: { member: TeamMember; helpers: TeamMember[] }) {
+  const { t, i18n } = useTranslation();
+  const total = [member, ...helpers].reduce((sum, m) => sum + (m.usage ? m.usage.input + m.usage.output : 0), 0);
+  if (!total) return null;
+  return (
+    <span className="text-[11px] tabular-nums text-muted-foreground">
+      {t("feri.agents.usageTokens", { count: formatInteger(total, i18n.language) })}
+    </span>
+  );
+}
+
+/** Who used how many tokens in this chat, summed over all answers – like the usage popup in the normal chat. */
+function TeamUsage({ runs }: { runs: TeamRun[] }) {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
+  const rows = new Map<TeamMemberId, { name: string; input: number; output: number; cost: number | null }>();
+  for (const run of runs) {
+    for (const m of run.members) {
+      if (!m.usage) continue;
+      const row = rows.get(m.id) ?? { name: m.name, input: 0, output: 0, cost: null };
+      row.input += m.usage.input;
+      row.output += m.usage.output;
+      // Only OpenRouter bills per token; the other agents run on subscriptions.
+      if (m.id === "or" && m.usage.cost != null) row.cost = (row.cost ?? 0) + m.usage.cost;
+      rows.set(m.id, row);
+    }
+  }
+  const list = ORDER.filter((id) => rows.has(id)).map((id) => ({ id, ...rows.get(id)! }));
+  const total = list.reduce((sum, r) => sum + r.input + r.output, 0);
+  const cost = list.reduce((sum, r) => sum + (r.cost ?? 0), 0);
+  const money = (value: number) => `$${value < 0.01 && value > 0 ? value.toFixed(4) : value.toFixed(2)}`;
+  return (
+    <Popover.Root>
+      <Popover.Trigger
+        type="button"
+        title={t("feri.agents.usageTitle")}
+        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium tabular-nums text-muted-foreground outline-none motion-colors hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-[popup-open]:bg-accent data-[popup-open]:text-foreground"
+      >
+        <Coins className="size-4" />
+        <span>{formatInteger(total, locale)}</span>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
+          <Popover.Popup
+            className={cn(
+              "w-96 max-w-[calc(100vw-1rem)] rounded-lg border bg-popover p-4 text-xs text-popover-foreground shadow-md outline-none",
+              motionClasses.popup,
+            )}
+          >
+            <Popover.Title className="mb-3 text-sm font-semibold text-foreground">{t("feri.agents.usageTitle")}</Popover.Title>
+            {list.length === 0 ? (
+              <p className="text-muted-foreground">{t("feri.agents.usageNone")}</p>
+            ) : (
+              <table className="w-full tabular-nums">
+                <thead className="text-muted-foreground">
+                  <tr>
+                    <th className="pb-1.5 text-left font-medium">{t("feri.agents.usageAgent")}</th>
+                    <th className="pb-1.5 text-right font-medium">{t("feri.agents.usageInput")}</th>
+                    <th className="pb-1.5 text-right font-medium">{t("feri.agents.usageOutput")}</th>
+                    <th className="pb-1.5 text-right font-medium">{t("feri.agents.usageCost")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.map((r) => (
+                    <tr key={r.id} className="border-t border-border/60">
+                      <td className="py-1.5">
+                        <span className="inline-flex items-center gap-1.5">
+                          <MemberIcon id={r.id} className="size-3.5" />
+                          {r.name}
+                        </span>
+                      </td>
+                      <td className="py-1.5 text-right">{formatInteger(r.input, locale)}</td>
+                      <td className="py-1.5 text-right">{formatInteger(r.output, locale)}</td>
+                      <td className="py-1.5 text-right text-muted-foreground">
+                        {r.id === "or" ? money(r.cost ?? 0) : r.id === "lo" ? "–" : t("feri.agents.usageSubscription")}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="border-t font-medium text-foreground">
+                    <td className="pt-1.5">{t("feri.agents.usageTotal")}</td>
+                    <td className="pt-1.5 text-right" colSpan={2}>
+                      {formatInteger(total, locale)}
+                    </td>
+                    <td className="pt-1.5 text-right">{money(cost)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            )}
+            <p className="mt-3 text-muted-foreground">{t("feri.agents.usageHint")}</p>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }

@@ -258,6 +258,7 @@ export interface TeamMember {
   error: string | null;
   started?: number;
   ended?: number;
+  usage?: { input: number; output: number; cost: number | null };
 }
 
 export interface TeamRun {

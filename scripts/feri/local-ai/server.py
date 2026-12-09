@@ -679,7 +679,36 @@ def _agent_path(member_id: str) -> str | None:
     return next((a["path"] for a in list_agents() if a["id"] == member_id), None)
 
 
-def _http_chat(host: str, port: int | None, path: str, body: dict, headers: dict, https: bool = False) -> str:
+def _add_usage(member: dict, inp: int | float | None, out: int | float | None, cost: float | None = None) -> None:
+    """Adds tokens (and cost in dollars, if known) to what this member used in this run."""
+    u = member.setdefault("usage", {"input": 0, "output": 0, "cost": None})
+    u["input"] += int(inp or 0)
+    u["output"] += int(out or 0)
+    if cost is not None:
+        u["cost"] = round((u["cost"] or 0) + float(cost), 6)
+
+
+def _json_objects(text: str) -> list[dict]:
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                out.append(json.loads(line))
+            except Exception:  # noqa: BLE001
+                pass
+    if not out:
+        match = re.search(r"\{.*\}", text, re.S)
+        if match:
+            try:
+                out.append(json.loads(match.group(0)))
+            except Exception:  # noqa: BLE001
+                pass
+    return out
+
+
+def _http_chat(host: str, port: int | None, path: str, body: dict, headers: dict, https: bool = False,
+               member: dict | None = None) -> str:
     conn = (http.client.HTTPSConnection(host, timeout=TEAM_TIMEOUT) if https
             else http.client.HTTPConnection(host, port, timeout=TEAM_TIMEOUT))
     conn.request("POST", path, json.dumps(body), {"Content-Type": "application/json", **headers})
@@ -688,10 +717,14 @@ def _http_chat(host: str, port: int | None, path: str, body: dict, headers: dict
     if resp.status >= 400:
         message = (data.get("error") or {}).get("message") if isinstance(data.get("error"), dict) else data.get("error")
         raise RuntimeError(str(message or f"HTTP {resp.status}")[:300])
+    usage = data.get("usage") or {}
+    if member is not None:
+        _add_usage(member, usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("cost"))
     return (data["choices"][0]["message"].get("content") or "").strip()
 
 
-def _run_cli(run: dict, member: dict, cmd: list[str], folder: str, result_file: Path | None = None) -> str:
+def _run_cli(run: dict, member: dict, cmd: list[str], folder: str, result_file: Path | None = None,
+             raw: bool = False) -> str:
     proc = subprocess.Popen(cmd, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True)
     member["pid"] = proc.pid
@@ -700,7 +733,8 @@ def _run_cli(run: dict, member: dict, cmd: list[str], folder: str, result_file: 
     assert proc.stdout is not None
     for line in proc.stdout:
         output.append(line)
-        member["output"] = _tail("".join(output))
+        shown = [x for x in output if not x.lstrip().startswith("{")]
+        member["output"] = _tail("".join(shown)) or "Arbeitet …"
         if run.get("stopped") or time.time() > deadline:
             break
     if proc.poll() is None:
@@ -713,6 +747,10 @@ def _run_cli(run: dict, member: dict, cmd: list[str], folder: str, result_file: 
     if run.get("stopped"):
         raise RuntimeError("Gestoppt.")
     text = "".join(output).strip()
+    if raw:
+        if code != 0 and not _json_objects(text):
+            raise RuntimeError(_tail(text, 400) or f"Beendet mit Fehlercode {code}.")
+        return text
     if result_file and result_file.exists():
         text = result_file.read_text(errors="replace").strip() or text
     if code != 0:
@@ -723,6 +761,14 @@ def _run_cli(run: dict, member: dict, cmd: list[str], folder: str, result_file: 
                                          "use /login to sign in", "not logged in")):
         raise RuntimeError(_tail(text, 400))
     return text
+
+
+def _check_cli_text(text: str) -> str:
+    lowered = text.lower()
+    if any(sign in lowered for sign in ("requires available credits", "credits exhausted", "please log in",
+                                         "use /login to sign in", "not logged in")):
+        raise RuntimeError(_tail(text, 400))
+    return text.strip()
 
 
 def team_ask(run: dict, member: dict, prompt: str) -> str:
@@ -739,32 +785,77 @@ def team_ask(run: dict, member: dict, prompt: str) -> str:
         member["output"] = "Arbeitet …"
         return _http_chat("127.0.0.1", port, "/v1/chat/completions",
                           {"model": name, "messages": [{"role": "user", "content": prompt}],
-                           "max_tokens": 4000, "stream": False}, {})
+                           "max_tokens": 4000, "stream": False}, {}, member=member)
     if mid == "or":
         model, key = run["models"].get("or"), run.get("openrouterKey")
         if not model or not key:
             raise RuntimeError("Kein OpenRouter-Modell oder Schlüssel eingerichtet.")
         member["output"] = "Arbeitet …"
         return _http_chat("openrouter.ai", None, "/api/v1/chat/completions",
-                          {"model": model, "messages": [{"role": "user", "content": prompt}]},
-                          {"Authorization": f"Bearer {key}"}, https=True)
+                          {"model": model, "messages": [{"role": "user", "content": prompt}],
+                           "usage": {"include": True}},
+                          {"Authorization": f"Bearer {key}"}, https=True, member=member)
     path = _agent_path(mid)
     if not path:
         raise RuntimeError(f"{TEAM_NAMES[mid]} ist auf diesem Mac nicht installiert.")
     if mid == "cc":
-        cmd = [path, "-p", prompt, "--permission-mode", "acceptEdits", "--allowedTools", "WebSearch", "WebFetch"]
-        return _run_cli(run, member, cmd, folder)
+        cmd = [path, "-p", prompt, "--output-format", "json", "--permission-mode", "acceptEdits",
+               "--allowedTools", "WebSearch", "WebFetch"]
+        text = _run_cli(run, member, cmd, folder, raw=True)
+        data = next((d for d in reversed(_json_objects(text)) if "result" in d or "usage" in d), None)
+        if not data:
+            return _check_cli_text(text)
+        u = data.get("usage") or {}
+        _add_usage(member, (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0)
+                   + (u.get("cache_read_input_tokens") or 0), u.get("output_tokens"), data.get("total_cost_usd"))
+        if data.get("is_error"):
+            raise RuntimeError(str(data.get("result") or "Fehler")[:400])
+        return _check_cli_text(str(data.get("result") or ""))
     if mid == "cx":
         out = STATE_DIR / f"team-{run['id']}-{mid}-{uuid.uuid4().hex[:6]}.txt"
-        cmd = [path, "exec", "-s", "workspace-write", "--skip-git-repo-check", "-C", folder, "-o", str(out), prompt]
+        cmd = [path, "exec", "--json", "-s", "workspace-write", "--skip-git-repo-check", "-C", folder,
+               "-o", str(out), prompt]
         try:
-            return _run_cli(run, member, cmd, folder, out)
+            text = _run_cli(run, member, cmd, folder, raw=True)
+            for d in _json_objects(text):
+                if d.get("type") == "turn.completed" and d.get("usage"):
+                    u = d["usage"]
+                    _add_usage(member, u.get("input_tokens"), (u.get("output_tokens") or 0)
+                               + (u.get("reasoning_output_tokens") or 0))
+            answer = out.read_text(errors="replace").strip() if out.exists() else ""
+            if not answer:
+                errors = [d.get("message") or (d.get("error") or {}).get("message") for d in _json_objects(text)
+                          if d.get("type") in ("error", "turn.failed")]
+                raise RuntimeError(str(next((e for e in errors if e), None) or _tail(text, 400) or "Keine Antwort."))
+            return _check_cli_text(answer)
         finally:
             out.unlink(missing_ok=True)
     if mid == "ag":
-        return _run_cli(run, member, [path, "-p", prompt, "--dangerously-skip-permissions"], folder)
+        text = _run_cli(run, member, [path, "-p", prompt, "--output-format", "json",
+                                      "--dangerously-skip-permissions"], folder, raw=True)
+        data = next((d for d in reversed(_json_objects(text)) if "response" in d or "usage" in d), None)
+        if not data:
+            return _check_cli_text(text)
+        u = data.get("usage") or {}
+        _add_usage(member, u.get("input_tokens"), (u.get("output_tokens") or 0) + (u.get("thinking_tokens") or 0))
+        if data.get("status") not in (None, "SUCCESS"):
+            raise RuntimeError(str(data.get("error") or data.get("response") or data.get("status"))[:400])
+        return _check_cli_text(str(data.get("response") or ""))
     if mid == "he":
-        return _run_cli(run, member, [path, "-z", prompt], folder)
+        usage_file = STATE_DIR / f"team-{run['id']}-he-{uuid.uuid4().hex[:6]}.json"
+        try:
+            text = _run_cli(run, member, [path, "-z", prompt, "--usage-file", str(usage_file)], folder)
+            try:
+                u = json.loads(usage_file.read_text())
+                u = u.get("usage", u)
+                _add_usage(member, u.get("input_tokens") or u.get("prompt_tokens"),
+                           u.get("output_tokens") or u.get("completion_tokens"),
+                           u.get("cost_usd") or u.get("cost"))
+            except Exception:  # noqa: BLE001
+                pass
+            return text
+        finally:
+            usage_file.unlink(missing_ok=True)
     raise RuntimeError("Unbekanntes Teammitglied.")
 
 
