@@ -4,10 +4,18 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, ChevronDown, FolderOpen, FolderPlus, Globe, Monitor, Plus, Square, Users } from "lucide-react";
+import { ArrowUp, ChevronDown, FolderOpen, FolderPlus, Globe, Loader2, Monitor, Plus, Square, Users, Volume2 } from "lucide-react";
 import { Radio } from "@base-ui/react/radio";
 import { Streamdown } from "streamdown";
 import { MESSAGE_MARKDOWN_PLUGINS } from "@/lib/chat/markdown";
+import { stripMarkdown } from "@/lib/chat/message";
+import { DictateButton, DictateError } from "@/components/chat/DictateButton";
+import { MessageActionButton } from "@/components/chat/MessageActions";
+import { MiniSpeechPlayer } from "@/components/chat/MiniSpeechPlayer";
+import { authClient } from "@/lib/auth/client";
+import { useDictation } from "@/lib/useDictation";
+import { useSpeech } from "@/lib/useSpeech";
+import { motionClasses } from "@/lib/motion";
 import { RadioGroup } from "@/components/ui/radio-group";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -73,6 +81,20 @@ export function TeamView() {
   const [sending, setSending] = useState(false);
   const chat = useTeamChat(chatId);
   const bottom = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const taskRef = useRef(task);
+  useEffect(() => {
+    taskRef.current = task;
+  }, [task]);
+  const speech = useSpeech();
+  const { data: authSession } = authClient.useSession();
+  const isAdmin = authSession?.user.role === "admin";
+  const dictation = useDictation((text) => {
+    // Transcription resolves after the recording, so add to whatever was typed meanwhile.
+    const prev = taskRef.current.trimEnd();
+    setTask(prev ? `${prev} ${text}` : text);
+    setTimeout(() => field.current?.focus({ preventScroll: true }), 0);
+  });
 
   const runs = chat.data?.runs ?? [];
   const running = runs.find((r) => r.status === "running");
@@ -341,14 +363,27 @@ export function TeamView() {
             </div>
           )}
 
-          {runs.map((run) => <Turn key={run.id} run={run} />)}
+          {runs.map((run) => <Turn key={run.id} run={run} speech={speech} />)}
           <div ref={bottom} />
         </div>
       </div>
 
+      <MiniSpeechPlayer speech={speech} isAdmin={isAdmin} />
       <div className="shrink-0 px-6 pb-4">
+        <div className="mx-auto mb-2 w-full max-w-3xl empty:hidden">
+          <DictateError
+            error={dictation.error}
+            isAdmin={isAdmin}
+            onDismiss={dictation.clearError}
+            onRecordAgain={() => {
+              speech.stop();
+              void dictation.start();
+            }}
+          />
+        </div>
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 rounded-3xl border bg-background px-3.5 pt-3.5 pb-2.5 shadow-sm">
           <textarea
+            ref={field}
             rows={2}
             value={task}
             onChange={(e) => setTask(e.target.value)}
@@ -369,6 +404,8 @@ export function TeamView() {
             >
               {status}
             </button>
+            <div className="flex items-center gap-1">
+            <DictateButton dictation={dictation} disabled={sending} onBeforeStart={() => speech.stop()} />
             {running ? (
               <button
                 type="button"
@@ -389,6 +426,7 @@ export function TeamView() {
                 <ArrowUp className="size-4" />
               </button>
             )}
+            </div>
           </div>
         </div>
       </div>
@@ -397,7 +435,9 @@ export function TeamView() {
 }
 
 /** One message of the user and the answers to it. */
-function Turn({ run }: { run: TeamRun }) {
+type Speech = ReturnType<typeof useSpeech>;
+
+function Turn({ run, speech }: { run: TeamRun; speech: Speech }) {
   const { t } = useTranslation();
   const lead = run.mode === "team" ? run.members.find((m) => m.role === "l") : undefined;
   const helpers = run.members.filter(
@@ -419,9 +459,9 @@ function Turn({ run }: { run: TeamRun }) {
         </div>
       </div>
       {lead ? (
-        <Reply member={lead} helpers={helpers} />
+        <Reply id={`${run.id}-${lead.id}`} member={lead} helpers={helpers} speech={speech} />
       ) : (
-        run.members.map((m) => <Reply key={m.id} member={m} helpers={[]} />)
+        run.members.map((m) => <Reply key={m.id} id={`${run.id}-${m.id}`} member={m} helpers={[]} speech={speech} />)
       )}
     </div>
   );
@@ -440,7 +480,17 @@ function statusLabel(t: TFunction, m: TeamMember) {
 }
 
 /** An agent's answer; for a lead, its helpers' work folds in underneath. */
-function Reply({ member: m, helpers }: { member: TeamMember; helpers: TeamMember[] }) {
+function Reply({
+  id,
+  member: m,
+  helpers,
+  speech,
+}: {
+  id: string;
+  member: TeamMember;
+  helpers: TeamMember[];
+  speech: Speech;
+}) {
   const { t } = useTranslation();
   const busy = m.status === "running" || m.status === "waiting";
   const live = m.status === "running" && m.phase !== "plan" && m.output && m.output !== "Arbeitet …" ? m.output : "";
@@ -463,6 +513,9 @@ function Reply({ member: m, helpers }: { member: TeamMember; helpers: TeamMember
         {m.status === "done" && m.result && (
           <div className="select-text">
             <Markdown>{m.result}</Markdown>
+            <div className="-ml-1.5 mt-1 flex">
+              <SpeakButton id={id} text={m.result} speech={speech} />
+            </div>
           </div>
         )}
         {m.status === "error" && <p className="text-sm text-destructive whitespace-pre-wrap">{m.error}</p>}
@@ -509,5 +562,38 @@ function HelperWork({ helpers }: { helpers: TeamMember[] }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** Reads an answer aloud with the app's own speech service, like in the other chats. */
+function SpeakButton({ id, text, speech }: { id: string; text: string; speech: Speech }) {
+  const { t } = useTranslation();
+  const spoken = stripMarkdown(text);
+  if (!spoken) return null;
+  const active = speech.activeId === id;
+  const loading = active && speech.status === "loading";
+  const tooLong = spoken.length > 5_000;
+  const label = active
+    ? loading
+      ? t("agents.messages.cancelLoadingSpeech")
+      : t("agents.messages.stopReading")
+    : tooLong
+      ? t("agents.messages.readAloudLimit")
+      : t("agents.messages.readAloud");
+  return (
+    <MessageActionButton
+      label={label}
+      disabled={!active && tooLong}
+      onClick={() => void speech.play(id, spoken)}
+      icon={
+        loading ? (
+          <Loader2 className={cn("size-3.5", motionClasses.spinner)} />
+        ) : active ? (
+          <Square className="size-3.5" />
+        ) : (
+          <Volume2 className="size-3.5" />
+        )
+      }
+    />
   );
 }
