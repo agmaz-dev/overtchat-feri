@@ -53,11 +53,13 @@ export function AccountMenu() {
   const [mobileAppOrigin, setMobileAppOrigin] = useState<string | null>(null);
   const { data: session, isPending } = authClient.useSession();
   const isAdmin = session?.user.role === "admin";
-  const isDesktop = !!desktopBridge();
+  const desktop = desktopBridge();
+  const isDesktop = !!desktop;
+  const localMode = desktop?.localMode === true;
   const desktopUpdate = useDesktopUpdate();
   const { data: serverVersion } = useServerVersion(isDesktop);
-  const { data: update, isStale, refetch } = useAppUpdate(isAdmin);
-  const availableVersion = isAdmin && update?.updateAvailable
+  const { data: update, isStale, refetch } = useAppUpdate(isAdmin && !localMode);
+  const availableVersion = !localMode && isAdmin && update?.updateAvailable
     ? update.latestVersion
     : null;
   const updateAvailable = availableVersion !== null;
@@ -68,7 +70,7 @@ export function AccountMenu() {
   const { closeMobile, drawerRef } = useSidebar();
 
   function handleOpenChange(open: boolean) {
-    if (open && isAdmin && isStale) void refetch();
+    if (open && !localMode && isAdmin && isStale) void refetch();
   }
 
   async function logOut() {
@@ -190,13 +192,17 @@ export function AccountMenu() {
               <Settings className="size-3.5 shrink-0 text-muted-foreground" />
               <span>{t("app.pages.settings.title")}</span>
             </Menu.Item>
-            <Menu.Item
-              onClick={() => setMobileAppOrigin(getApiOrigin() || window.location.origin)}
-              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 outline-none motion-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
-            >
-              <Smartphone className="size-3.5 shrink-0 text-muted-foreground" />
-              <span>{t("app.accountMenu.getMobileApp")}</span>
-            </Menu.Item>
+            {!localMode && (
+              <>
+                <Menu.Item
+                  onClick={() => setMobileAppOrigin(getApiOrigin() || window.location.origin)}
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 outline-none motion-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+                >
+                  <Smartphone className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span>{t("app.accountMenu.getMobileApp")}</span>
+                </Menu.Item>
+              </>
+            )}
             {isAdmin && (
               <Menu.Item
                 render={
@@ -239,14 +245,18 @@ export function AccountMenu() {
               <span className="flex-1">{t("app.accountMenu.privacy")}</span>
               <ExternalLink className="size-3 shrink-0 text-muted-foreground" />
             </Menu.Item>
-            <Menu.Separator className="mx-1 my-1 h-px bg-border" />
-            <Menu.Item
-              onClick={logOut}
-              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 outline-none motion-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
-            >
-              <LogOut className="size-3.5 shrink-0 text-muted-foreground" />
-              <span>{t("app.accountMenu.logOut")}</span>
-            </Menu.Item>
+            {!localMode && (
+              <>
+                <Menu.Separator className="mx-1 my-1 h-px bg-border" />
+                <Menu.Item
+                  onClick={logOut}
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 outline-none motion-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+                >
+                  <LogOut className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span>{t("app.accountMenu.logOut")}</span>
+                </Menu.Item>
+              </>
+            )}
             <div className="px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground">
               {isDesktop && desktopUpdate ? (
                 <UpdateActionTooltip

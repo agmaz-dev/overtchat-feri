@@ -52,6 +52,7 @@ export interface DesktopWindowControls {
 export type DesktopSignInResult = { ok: true } | { ok: false; error: string };
 
 export interface DesktopBridge {
+  readonly localMode?: boolean;
   windowControls?: DesktopWindowControls;
   /** Subscribes to menu commands and returns an unsubscribe function. */
   onCommand(listener: (command: DesktopCommand) => void): () => void;

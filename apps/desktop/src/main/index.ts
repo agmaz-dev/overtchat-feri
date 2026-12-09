@@ -75,7 +75,7 @@ if (!app.requestSingleInstanceLock()) {
     requestNotificationAccess();
     startUpdates();
     startSpeechService();
-    switchTunnelOffAtStart();
+    if (!local) switchTunnelOffAtStart();
     watchSideBrowserRequests(getMainWindow);
 
     app.on("activate", () => {

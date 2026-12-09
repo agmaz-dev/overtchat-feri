@@ -16,7 +16,6 @@ export function hasLocalBackend(): boolean {
 export async function startLocalBackend(userData: string): Promise<void> {
   const bundle = resources();
   const database = path.join(userData, "local-data", "chat.db");
-  if (!existsSync(database)) throw new Error("Die lokale Chat-Datenbank fehlt. Importiere zuerst die Sicherung aus Docker.");
 
   const node = path.join(bundle, "runtime", "bin", "node");
   const bootstrap = randomBytes(32).toString("base64url");

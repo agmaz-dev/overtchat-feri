@@ -156,7 +156,7 @@ export function registerIpc(): void {
     showInSideBrowser(win, url);
   });
   handle(IPC.tunnelState, () => hasLocalBackend() ? { installed: false, running: false } : tunnelState());
-  handle(IPC.tunnelSet, (enabled: unknown) => setTunnel(!hasLocalBackend() && enabled === true));
+  handle(IPC.tunnelSet, (enabled: unknown) => hasLocalBackend() ? { installed: false, running: false } : setTunnel(enabled === true));
   handle(IPC.systemIdle, () => powerMonitor.getSystemIdleTime());
   handle(IPC.signInWithProvider, signInWithProvider);
   ipcMain.on(IPC.theme, (event, scheme: ColorScheme) => {

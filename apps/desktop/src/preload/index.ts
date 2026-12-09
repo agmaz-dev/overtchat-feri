@@ -97,6 +97,7 @@ function exposeBridge(): void {
   });
   const bridge: DesktopShellBridge = {
     platform: process.platform,
+    localMode: process.argv.includes("--overtchat-local-mode"),
     ...(process.platform === "win32" ? {
       windowControls: {
         getState: () => ipcRenderer.invoke(IPC.windowState),

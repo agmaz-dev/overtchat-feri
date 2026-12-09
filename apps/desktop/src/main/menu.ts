@@ -1,6 +1,7 @@
 import { app, dialog, Menu, shell, type MenuItemConstructorOptions } from "electron";
 import { i18n } from "@overtchat/shared/i18n";
 import { clearServer } from "./settings";
+import { hasLocalBackend } from "./local-backend";
 import { checkDesktopUpdates, downloadDesktopUpdate, installDesktopUpdate, setUpdateOrigin } from "./updates";
 import {
   changeZoom,
@@ -63,7 +64,7 @@ export function installMenu(): void {
             { label: t("app.desktopNative.menu.checkForUpdates"), click: () => { void checkUpdates(); } },
             { type: "separator" },
             { label: t("app.desktopNative.menu.settingsMac"), accelerator: "Cmd+,", click: () => sendCommand("open-settings") },
-            { label: t("app.desktopNative.menu.changeServer"), click: changeServer },
+            ...(hasLocalBackend() ? [] : [{ label: t("app.desktopNative.menu.changeServer"), click: changeServer }]),
             { type: "separator" },
             { role: "services", label: t("app.desktopNative.menu.services") },
             { type: "separator" },

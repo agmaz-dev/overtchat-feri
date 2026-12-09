@@ -28,6 +28,19 @@ function sessionRequest(key?: string) {
   }));
 }
 
+it("creates one local owner on an empty database and reuses it on later starts", async () => {
+  expect((await sessionRequest()).status).toBe(404);
+  expect(db.$client.prepare("SELECT count(*) AS count FROM user").get()).toEqual({ count: 0 });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await sessionRequest(bootstrap);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-auth-token")).toBeTruthy();
+  }
+  expect(db.$client.prepare("SELECT role, email FROM user").all())
+    .toEqual([{ role: "admin", email: "feri@overtchat.local" }]);
+  db.$client.exec("DELETE FROM user");
+});
+
 it("signs in the existing desktop owner only with the bootstrap credential", async () => {
   const insert = db.$client.prepare("INSERT INTO user (id, name, email, role) VALUES (?, ?, ?, ?)");
   insert.run("saved-owner", "Owner", "owner@example.test", "admin");

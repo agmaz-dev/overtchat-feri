@@ -1,5 +1,5 @@
 import "server-only";
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { APIError, createAuthEndpoint } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import { db } from "@/lib/db/client";
@@ -20,7 +20,17 @@ export function desktopLocalSignIn() {
               !timingSafeEqual(Buffer.from(header), Buffer.from(key))) {
             throw new APIError("NOT_FOUND");
           }
-          const accounts = db.select().from(user).limit(2).all();
+          const accounts = db.transaction((tx) => {
+            const existing = tx.select().from(user).limit(2).all();
+            if (existing.length) return existing;
+            return tx.insert(user).values({
+              id: randomUUID(),
+              name: "Feri",
+              email: "feri@overtchat.local",
+              emailVerified: true,
+              role: "admin",
+            }).returning().all();
+          }, { behavior: "immediate" });
           if (accounts.length !== 1 || accounts[0].role !== "admin" || accounts[0].banned) {
             throw new APIError("CONFLICT", { message: "Expected exactly one active administrator." });
           }

@@ -25,7 +25,7 @@ cp speech/apple/server.py "$resources/"
 cp "$build_dir/swift/release/OvertChatParakeet" "$resources/parakeet/"
 cp "$build_dir/swift/checkouts/FluidAudio/LICENSE" "$resources/parakeet/FluidAudio-LICENSE.txt"
 ditto "$model_dir" "$resources/parakeet/parakeet-tdt-0.6b-v3-coreml"
-if [[ ${OVERTCHAT_BUILD_LOCAL_BACKEND:-0} == 1 ]]; then
+if [[ ${OVERTCHAT_BUILD_LOCAL_BACKEND:-1} == 1 ]]; then
   standalone="apps/web/.next/standalone"
   backend="$app/Contents/Resources/overtchat-local"
   test -f "$standalone/apps/web/server.js"
