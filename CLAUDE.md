@@ -1,6 +1,6 @@
 # OvertChat Feri – Projektstand
 
-Ort: `~/Desktop/Claude/overtchat-feri` (seit 09.12.2026; vorher ~/Projekte). Regel: nur im freigegebenen Ordner `~/Desktop/Claude` arbeiten und anlegen; außerhalb nichts ohne Rückfrage.
+Ort: `~/Desktop/Claude/overtchat-feri.nosync` (Verknüpfung `overtchat-feri` daneben; „.nosync“ = nicht in iCloud, Code liegt auf GitHub). Seit 09.12.2026; vorher ~/Projekte. Keine Verknüpfungen innerhalb des Projekts (node_modules o. ä.) – das bricht Turbopack/better-sqlite3. Regel: nur im freigegebenen Ordner `~/Desktop/Claude` arbeiten und anlegen; außerhalb nichts ohne Rückfrage.
 
 Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/overtchat-feri (privat).
 
@@ -93,3 +93,4 @@ Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/
 - 09.12.2026: Server `0.38.0-de-10` eingespielt (Sicherungen `stack.env.vor-de-10`, `/app/data/chat.vor-de-10.db`). Agenten-Chat mit Diktieren, Vorlesen und Token je Agent (oben + je Antwort; Kosten nur OpenRouter).
 - WICHTIG: Die Mac-App bringt die Web-Oberfläche selbst mit (`out/renderer` im app.asar). Oberflächen-Änderungen brauchen deshalb immer auch einen neuen Mac-App-Bau, nicht nur ein neues Server-Image.
 - Mac-App-Bau: Der Schreibtisch liegt in iCloud (File Provider) und hängt Zusatzattribute an → codesign bricht ab („detritus not allowed“). Lösung: `npm run build -w apps/desktop`, dann `npx electron-builder --mac dir … --config.directories.output=<Temp-Ordner außerhalb Desktop>`, danach mit dem eigenen Zertifikat signieren und die ZIP nach `overtchat-feri/OvertChat-Feri-Mac.zip` legen.
+- Agenten-Chat hat jetzt alles vom normalen Chat: Anhänge (+, Einfügen, Hineinziehen; Bilder gehen an Claude/Codex/Gemini als Datei, an lokale/OpenRouter-Modelle als Bild), Denken-Stufen (je CLI: --effort / model_reasoning_effort / --reasoning / OpenRouter reasoning), Kopieren, Vorlesen, Diktieren, Token je Agent.

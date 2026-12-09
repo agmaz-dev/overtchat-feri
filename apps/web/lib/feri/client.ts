@@ -271,6 +271,8 @@ export interface TeamRun {
   created: number;
   ended: number | null;
   plan: { id: TeamMemberId; task: string }[] | null;
+  fileNames?: string[];
+  think?: "off" | "low" | "medium" | "high";
   members: TeamMember[];
 }
 

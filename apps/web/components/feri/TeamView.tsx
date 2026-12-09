@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, ChevronDown, FolderOpen, FolderPlus, Globe, Loader2, Monitor, Plus, Square, Users, Volume2, Coins } from "lucide-react";
+import { ArrowUp, ChevronDown, FolderOpen, FolderPlus, Globe, Loader2, Monitor, Plus, Square, Users, Volume2, Coins, Paperclip, X, Copy, Check, FileText } from "lucide-react";
 import { Radio } from "@base-ui/react/radio";
 import { Popover } from "@base-ui/react/popover";
 import { formatInteger } from "@/lib/chat/stats";
@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { AgentLogo, useFoundAgents } from "@/components/settings/feri/AgentsOverview";
 import {
+  localAi,
   post,
   useLocalModels,
   useTeamChat,
@@ -33,9 +34,19 @@ import {
 } from "@/lib/feri/client";
 import { useAdminModelConfigs } from "@/lib/queries/modelConfigs";
 import { useLocalStorage } from "@/lib/useLocalStorage";
+import { ThinkButton } from "@/components/chat/ThinkButton";
+import { writeText as clipboardWriteText } from "clipboard-polyfill";
+import type { ModelReasoningControls, ModelReasoningLevel } from "@overtchat/shared";
 import { cn } from "@/lib/utils";
 
 type Role = "l" | "h" | "o";
+type Think = "off" | "low" | "medium" | "high";
+type Attachment = { path: string; name: string; size: number; image: boolean; preview?: string };
+
+/** Every agent understands Off / Low / Medium / High; the service maps it to each CLI's own flag. */
+const THINK_CONTROLS: ModelReasoningControls = { toggle: true, defaultLevel: "medium", efforts: ["low", "medium", "high"] };
+const thinkOf = (level: ModelReasoningLevel): Think =>
+  level === "off" ? "off" : level === "low" || level === "minimal" ? "low" : level === "medium" || level === "on" ? "medium" : "high";
 type Mode = "team" | "single";
 
 const ORDER: TeamMemberId[] = ["cc", "cx", "ag", "he", "lo", "or"];
@@ -80,6 +91,11 @@ export function TeamView() {
   const [orPick, setOrPick] = useLocalStorage<string>("feri.teamOpenRouterModel", "");
   const [chatId, setChatId] = useLocalStorage<string>("feri.teamChatId", "");
   const [showMembers, setShowMembers] = useState(false);
+  const [think, setThink] = useLocalStorage<Think>("feri.teamThink", "medium");
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [uploading, setUploading] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [sending, setSending] = useState(false);
   const chat = useTeamChat(chatId);
   const bottom = useRef<HTMLDivElement>(null);
@@ -149,9 +165,30 @@ export function TeamView() {
   const canSend =
     !sending &&
     !running &&
+    uploading === 0 &&
     (mode === "team"
-      ? !!lead && !!task.trim()
-      : active.length > 0 && active.every((id) => (tasks[id] ?? "").trim() || task.trim()));
+      ? !!lead && (!!task.trim() || attachments.length > 0)
+      : active.length > 0 && active.every((id) => (tasks[id] ?? "").trim() || task.trim() || attachments.length > 0));
+
+  const addFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (!list.length) return;
+    setUploading((n) => n + list.length);
+    for (const file of list) {
+      try {
+        const saved = await localAi<Attachment>(`team/upload?name=${encodeURIComponent(file.name || "bild.png")}`, {
+          method: "POST",
+          body: file,
+          headers: { "Content-Type": "application/octet-stream" },
+        });
+        setAttachments((prev) => [...prev, { ...saved, preview: saved.image ? URL.createObjectURL(file) : undefined }]);
+      } catch (error) {
+        toast.error({ title: error instanceof Error ? error.message : String(error) });
+      } finally {
+        setUploading((n) => n - 1);
+      }
+    }
+  };
 
   const send = async () => {
     if (!canSend) return;
@@ -169,8 +206,12 @@ export function TeamView() {
         folder: empty ? folder || undefined : undefined,
         localModel: localModel?.path,
         openrouterModel: orModel?.model,
+        think,
+        files: attachments.map((a) => a.path),
       });
       setTask("");
+      for (const a of attachments) if (a.preview) URL.revokeObjectURL(a.preview);
+      setAttachments([]);
       if (mode === "single") setTasks({});
       setShowMembers(false);
       setChatId(run.chatId);
@@ -384,12 +425,80 @@ export function TeamView() {
             }}
           />
         </div>
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 rounded-3xl border bg-background px-3.5 pt-3.5 pb-2.5 shadow-sm">
+        <div
+          className={cn(
+            "relative mx-auto flex w-full max-w-3xl flex-col gap-2 rounded-3xl border bg-background px-3.5 pt-3.5 pb-2.5 shadow-sm motion-colors",
+            dragging && "border-primary ring-3 ring-primary/30",
+          )}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes("Files")) return;
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            void addFiles(e.dataTransfer.files);
+          }}
+        >
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              if (e.target.files) void addFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          {(attachments.length > 0 || uploading > 0) && (
+            <div className="flex flex-wrap gap-2 px-1">
+              {attachments.map((a) => (
+                <div key={a.path} className="group relative flex items-center gap-2 rounded-xl border bg-muted/30 py-1 pr-7 pl-1 text-xs">
+                  {a.preview ? (
+                    <img src={a.preview} alt="" className="size-9 rounded-lg object-cover" />
+                  ) : (
+                    <span className="flex size-9 items-center justify-center rounded-lg bg-background">
+                      <FileText className="size-4 text-muted-foreground" />
+                    </span>
+                  )}
+                  <span className="max-w-[160px] truncate">{a.name}</span>
+                  <button
+                    type="button"
+                    aria-label={t("feri.agents.attachRemove", { name: a.name })}
+                    onClick={() => {
+                      if (a.preview) URL.revokeObjectURL(a.preview);
+                      setAttachments((prev) => prev.filter((x) => x.path !== a.path));
+                    }}
+                    className="absolute top-1 right-1 rounded-full p-0.5 text-muted-foreground motion-colors hover:bg-accent hover:text-foreground"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              ))}
+              {uploading > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 text-xs text-muted-foreground">
+                  <Loader2 className={cn("size-3.5", motionClasses.spinner)} />
+                  {t("feri.agents.attachUploading")}
+                </span>
+              )}
+            </div>
+          )}
           <textarea
             ref={field}
             rows={2}
             value={task}
             onChange={(e) => setTask(e.target.value)}
+            onPaste={(e) => {
+              const files = Array.from(e.clipboardData.files);
+              if (files.length) {
+                e.preventDefault();
+                void addFiles(files);
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -400,6 +509,19 @@ export function TeamView() {
             className="w-full resize-none border-0 bg-transparent px-1 text-base outline-none placeholder:text-muted-foreground md:text-sm"
           />
           <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="rounded-full"
+              aria-label={t("feri.agents.attach")}
+              title={t("feri.agents.attach")}
+              onClick={() => fileInput.current?.click()}
+            >
+              <Plus />
+            </Button>
+            <ThinkButton controls={THINK_CONTROLS} level={think} onSelect={(level) => setThink(thinkOf(level))} />
             <button
               type="button"
               onClick={() => setShowMembers(!showMembers)}
@@ -407,6 +529,7 @@ export function TeamView() {
             >
               {status}
             </button>
+            </div>
             <div className="flex items-center gap-1">
             <DictateButton dictation={dictation} disabled={sending} onBeforeStart={() => speech.stop()} />
             {running ? (
@@ -453,6 +576,16 @@ function Turn({ run, speech }: { run: TeamRun; speech: Speech }) {
       <div className="flex justify-end">
         <div className="min-w-0 max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-sm whitespace-pre-wrap wrap-anywhere text-secondary-foreground">
           {run.task}
+          {!!run.fileNames?.length && (
+            <div className={cn("flex flex-wrap gap-1.5", run.task && "mt-2")}>
+              {run.fileNames.map((name) => (
+                <span key={name} className="inline-flex items-center gap-1 rounded-md bg-background/60 px-1.5 py-0.5 text-xs">
+                  <Paperclip className="size-3" />
+                  {name}
+                </span>
+              ))}
+            </div>
+          )}
           {ownTasks.map((m) => (
             <div key={m.id} className={cn(run.task && "mt-1.5")}>
               <span className="text-xs text-muted-foreground">{t("feri.agents.toAgent", { name: m.name })}: </span>
@@ -517,6 +650,7 @@ function Reply({
           <div className="select-text">
             <Markdown>{m.result}</Markdown>
             <div className="-ml-1.5 mt-1 flex items-center gap-1">
+              <CopyButton text={m.result} />
               <SpeakButton id={id} text={m.result} speech={speech} />
               <ReplyTokens member={m} helpers={helpers} />
             </div>
@@ -696,5 +830,24 @@ function TeamUsage({ runs }: { runs: TeamRun[] }) {
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+function CopyButton({ text }: { text: string }) {
+  const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
+  return (
+    <MessageActionButton
+      label={copied ? t("agents.messages.copiedResponse") : t("agents.messages.copyResponse")}
+      icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+      onClick={() => {
+        void clipboardWriteText(text)
+          .then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1_200);
+          })
+          .catch(() => toast.error({ title: t("agents.messages.copyFailedTitle") }));
+      }}
+    />
   );
 }

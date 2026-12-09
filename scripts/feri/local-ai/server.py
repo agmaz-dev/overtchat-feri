@@ -626,6 +626,67 @@ TEAM_TIMEOUT = 60 * 60
 team_lock = threading.Lock()
 team_runs: dict[str, dict] = {}
 TEAM_CHATS_FILE = STATE_DIR / "team-chats.json"
+TEAM_UPLOADS = STATE_DIR / "team-uploads"
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"}
+THINK_LEVELS = ("off", "low", "medium", "high")
+
+
+def team_upload(name: str, data: bytes) -> dict:
+    """Keeps an attachment until the next message takes it into the chat folder."""
+    if len(data) > 50 * 1024 * 1024:
+        raise RuntimeError("Datei zu groß (höchstens 50 MB).")
+    safe = re.sub(r"[^\w.\- ]+", "_", Path(name).name).strip() or "datei"
+    folder = TEAM_UPLOADS / uuid.uuid4().hex[:12]
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / safe
+    path.write_bytes(data)
+    return {"path": str(path), "name": safe, "size": len(data), "image": path.suffix.lower() in IMAGE_EXT}
+
+
+def _attach(files: list, folder: str) -> list[str]:
+    """Moves uploaded attachments into the chat folder (Anhänge)."""
+    out = []
+    target = Path(folder) / "Anhänge"
+    for f in files or []:
+        src = Path(str(f))
+        if TEAM_UPLOADS not in src.parents or not src.is_file():
+            continue
+        target.mkdir(parents=True, exist_ok=True)
+        dest = target / src.name
+        n = 1
+        while dest.exists():
+            dest = target / f"{src.stem}-{n}{src.suffix}"
+            n += 1
+        shutil.move(str(src), dest)
+        shutil.rmtree(src.parent, ignore_errors=True)
+        out.append(str(dest))
+    return out
+
+
+def _model_content(prompt: str, files: list[str]):
+    """Message content for API models: images as pictures, small text files inline."""
+    if not files:
+        return prompt
+    import base64
+    parts: list = []
+    text = prompt
+    for f in files:
+        p = Path(f)
+        if p.suffix.lower() in IMAGE_EXT and p.suffix.lower() != ".heic":
+            mime = "image/jpeg" if p.suffix.lower() in (".jpg", ".jpeg") else f"image/{p.suffix.lower()[1:]}"
+            parts.append({"type": "image_url",
+                          "image_url": {"url": f"data:{mime};base64,{base64.b64encode(p.read_bytes()).decode()}"}})
+        elif p.stat().st_size <= 200_000:
+            try:
+                text += f"\n\n--- Datei {p.name} ---\n" + p.read_text()
+            except UnicodeDecodeError:
+                text += f"\n\n(Datei {p.name} ist keine Textdatei und kann hier nicht gelesen werden.)"
+        else:
+            text += f"\n\n(Datei {p.name} ist zu groß zum Einfügen.)"
+    if not parts:
+        return text
+    return [{"type": "text", "text": text}, *parts]
+
 team_chats: dict[str, dict] = {}
 
 
@@ -665,6 +726,8 @@ def _history(chat: dict, limit: int = 16000) -> str:
                     parts.append(f"Nutzer an {m['name']}: {ask}\n{m['name']}: {m['result']}")
         else:
             lead = next((m for m in run["members"] if m["role"] == "l"), None)
+            if run.get("files"):
+                parts.append("Angehängte Dateien damals: " + ", ".join(run["files"]))
             if lead and lead.get("result"):
                 parts.append(f"Nutzer: {run['task']}\nTeam ({lead['name']} leitet): {lead['result']}")
     text = "\n\n".join(parts)
@@ -774,6 +837,10 @@ def _check_cli_text(text: str) -> str:
 def team_ask(run: dict, member: dict, prompt: str) -> str:
     """One task for one team member; returns its answer."""
     mid, folder = member["id"], run["folder"]
+    files = run.get("files") or []
+    think = run.get("think") or "medium"
+    if files and mid not in ("lo", "or"):
+        prompt += "\n\nAngehängte Dateien (bitte ansehen bzw. lesen):\n" + "\n".join(f"- {f}" for f in files)
     if run.get("history"):
         prompt = (f"Bisheriger Verlauf dieses Chats (zum Zusammenhang):\n{run['history']}\n\n"
                   f"Neue Nachricht:\n{prompt}")
@@ -784,7 +851,7 @@ def team_ask(run: dict, member: dict, prompt: str) -> str:
         port, name = ensure_runtime(model)
         member["output"] = "Arbeitet …"
         return _http_chat("127.0.0.1", port, "/v1/chat/completions",
-                          {"model": name, "messages": [{"role": "user", "content": prompt}],
+                          {"model": name, "messages": [{"role": "user", "content": _model_content(prompt, files)}],
                            "max_tokens": 4000, "stream": False}, {}, member=member)
     if mid == "or":
         model, key = run["models"].get("or"), run.get("openrouterKey")
@@ -792,15 +859,18 @@ def team_ask(run: dict, member: dict, prompt: str) -> str:
             raise RuntimeError("Kein OpenRouter-Modell oder Schlüssel eingerichtet.")
         member["output"] = "Arbeitet …"
         return _http_chat("openrouter.ai", None, "/api/v1/chat/completions",
-                          {"model": model, "messages": [{"role": "user", "content": prompt}],
-                           "usage": {"include": True}},
+                          {"model": model, "messages": [{"role": "user", "content": _model_content(prompt, files)}],
+                           "usage": {"include": True},
+                           "reasoning": {"enabled": False} if think == "off" else {"effort": think}},
                           {"Authorization": f"Bearer {key}"}, https=True, member=member)
     path = _agent_path(mid)
     if not path:
         raise RuntimeError(f"{TEAM_NAMES[mid]} ist auf diesem Mac nicht installiert.")
     if mid == "cc":
         cmd = [path, "-p", prompt, "--output-format", "json", "--permission-mode", "acceptEdits",
-               "--allowedTools", "WebSearch", "WebFetch"]
+               "--effort", "low" if think == "off" else think,
+               "--add-dir", str(Path(folder) / "Anhänge") if files else folder,
+               "--allowedTools", "WebSearch", "WebFetch", "Read"]
         text = _run_cli(run, member, cmd, folder, raw=True)
         data = next((d for d in reversed(_json_objects(text)) if "result" in d or "usage" in d), None)
         if not data:
@@ -814,7 +884,11 @@ def team_ask(run: dict, member: dict, prompt: str) -> str:
     if mid == "cx":
         out = STATE_DIR / f"team-{run['id']}-{mid}-{uuid.uuid4().hex[:6]}.txt"
         cmd = [path, "exec", "--json", "-s", "workspace-write", "--skip-git-repo-check", "-C", folder,
-               "-o", str(out), prompt]
+               "-c", f'model_reasoning_effort="{"minimal" if think == "off" else think}"', "-o", str(out)]
+        for f in files:
+            if Path(f).suffix.lower() in IMAGE_EXT:
+                cmd += ["-i", f]
+        cmd += ["--", prompt]
         try:
             text = _run_cli(run, member, cmd, folder, raw=True)
             for d in _json_objects(text):
@@ -832,6 +906,7 @@ def team_ask(run: dict, member: dict, prompt: str) -> str:
             out.unlink(missing_ok=True)
     if mid == "ag":
         text = _run_cli(run, member, [path, "-p", prompt, "--output-format", "json",
+                                      "--effort", "low" if think == "off" else think,
                                       "--dangerously-skip-permissions"], folder, raw=True)
         data = next((d for d in reversed(_json_objects(text)) if "response" in d or "usage" in d), None)
         if not data:
@@ -844,7 +919,10 @@ def team_ask(run: dict, member: dict, prompt: str) -> str:
     if mid == "he":
         usage_file = STATE_DIR / f"team-{run['id']}-he-{uuid.uuid4().hex[:6]}.json"
         try:
-            text = _run_cli(run, member, [path, "-z", prompt, "--usage-file", str(usage_file)], folder)
+            he_cmd = [path, "-z", prompt, "--usage-file", str(usage_file)]
+            if think != "medium":
+                he_cmd += ["--reasoning", "none" if think == "off" else think]
+            text = _run_cli(run, member, he_cmd, folder)
             try:
                 u = json.loads(usage_file.read_text())
                 u = u.get("usage", u)
@@ -978,11 +1056,14 @@ def team_start(body: dict) -> dict:
         if len(leads) != 1:
             raise RuntimeError("Genau ein Leiter wählen.")
         raw = [m for m in raw if m.get("role") in ("l", "h")]
-        if not task:
+        if not task and not body.get("files"):
             raise RuntimeError("Bitte einen Auftrag eingeben.")
+        task = task or "Sieh dir die angehängten Dateien an."
     else:
         if not raw:
             raise RuntimeError("Mindestens einen Agenten einschalten.")
+        if not task and body.get("files"):
+            task = "Sieh dir die angehängten Dateien an."
         if not task and any(not str(m.get("task") or "").strip() for m in raw):
             raise RuntimeError("Jeder eingeschaltete Agent braucht einen Auftrag.")
     chat = team_chats.get(str(body.get("chatId") or ""))
@@ -995,11 +1076,14 @@ def team_start(body: dict) -> dict:
         "folder": str(Path(folder).expanduser()), "created": time.time(), "ended": None, "plan": None,
         "models": {"lo": body.get("localModel"), "or": body.get("openrouterModel")},
         "openrouterKey": body.get("openrouterKey"),
+        "think": body.get("think") if body.get("think") in THINK_LEVELS else "medium",
         "members": [{"id": m["id"], "name": TEAM_NAMES[m["id"]], "role": m.get("role", "h"),
                      "task": str(m.get("task") or "").strip(), "status": "waiting", "output": "",
                      "result": None, "error": None} for m in raw],
     }
-    title = task or next((m["task"] for m in run["members"] if m["task"]), "")
+    run["files"] = _attach(body.get("files") or [], run["folder"])
+    run["fileNames"] = [Path(f).name for f in run["files"]]
+    title = task or next((m["task"] for m in run["members"] if m["task"]), "") or ", ".join(run["fileNames"])
     with team_lock:
         if not chat:
             chat = {"id": uuid.uuid4().hex[:10], "title": title[:80], "folder": run["folder"],
@@ -1147,6 +1231,10 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith("/v1/"):
             return self._proxy("POST")
         try:
+            if url.path == "/api/team/upload":
+                q = parse_qs(url.query)
+                n = int(self.headers.get("Content-Length") or 0)
+                return self._json(200, team_upload((q.get("name") or ["datei"])[0], self.rfile.read(n)))
             if url.path == "/api/upload":
                 q = parse_qs(url.query)
                 name = (q.get("name") or ["daten.txt"])[0]
