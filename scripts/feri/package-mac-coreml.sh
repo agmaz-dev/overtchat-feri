@@ -44,5 +44,5 @@ fi
 codesign --force -s AB3FBE4D2A5AA0F881BD90A24691BF09F8B31AA6 "$resources/parakeet/OvertChatParakeet"
 codesign --force --deep -s AB3FBE4D2A5AA0F881BD90A24691BF09F8B31AA6 "$app"
 codesign --verify --deep --strict "$app"
-ditto -c -k --keepParent "$app" "$build_dir/OvertChat-Feri-Mac.zip"
+ditto -c -k --keepParent --norsrc --noextattr "$app" "$build_dir/OvertChat-Feri-Mac.zip"
 mv "$build_dir/OvertChat-Feri-Mac.zip" "$root/OvertChat-Feri-Mac.zip"
