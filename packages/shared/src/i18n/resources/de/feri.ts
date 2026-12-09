@@ -319,7 +319,7 @@ export const feri: Translation["feri"] = {
     on: "An",
     rowTask: "Aufgabe für {{name}}",
     commonTask: "Gemeinsamer Auftrag (optional, wenn jeder eine eigene Aufgabe hat)",
-    folderAuto: "Ordner: automatisch (~/OvertChat-Team)",
+    folderAuto: "Ordner: automatisch (~/Desktop/OvertChat-Team)",
     folderPick: "Ordner wählen …",
     folderReset: "Automatisch",
     alone: "{{name}} arbeitet allein",
