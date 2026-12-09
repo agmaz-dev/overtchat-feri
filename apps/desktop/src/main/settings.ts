@@ -39,6 +39,8 @@ let settings: Settings = DEFAULTS;
 let writeTimer: NodeJS.Timeout | null = null;
 /** Decrypted once; requests read it on every call. */
 let token: string | null = null;
+let persistSession = true;
+let localOrigin: string | null = null;
 
 function settingsFile(): string {
   return path.join(app.getPath("userData"), "settings.json");
@@ -50,7 +52,9 @@ function canPersistSession(): boolean {
     (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
 }
 
-export function loadSettings(): void {
+export function loadSettings(restoreSession = true): void {
+  persistSession = restoreSession;
+  localOrigin = null;
   try {
     const parsed = JSON.parse(fs.readFileSync(settingsFile(), "utf8")) as Partial<Settings>;
     // Only known keys, so fields from older builds don't linger in the file.
@@ -64,7 +68,7 @@ export function loadSettings(): void {
     settings = DEFAULTS;
   }
   token = null;
-  if (settings.sessionToken) {
+  if (persistSession && settings.sessionToken) {
     try {
       if (!canPersistSession()) throw new Error("OS credential storage is unavailable");
       token = safeStorage.decryptString(Buffer.from(settings.sessionToken, "base64"));
@@ -100,15 +104,20 @@ function update(patch: Partial<Settings>): void {
 }
 
 export function getServerOrigin(): string | null {
-  return settings.serverOrigin;
+  return persistSession ? settings.serverOrigin : localOrigin;
 }
 
 export function getLastAddress(): string {
-  return settings.lastAddress;
+  return persistSession ? settings.lastAddress : localOrigin ?? "";
 }
 
 /** Connects to a server. A different server starts signed out. */
 export function setServer(origin: string, address: string): void {
+  if (!persistSession) {
+    if (origin !== localOrigin) setSessionToken(null);
+    localOrigin = origin;
+    return;
+  }
   if (origin !== settings.serverOrigin) setSessionToken(null);
   update({ serverOrigin: origin, lastAddress: address });
 }
@@ -129,6 +138,7 @@ export function getSessionToken(): string | null {
 export function setSessionToken(next: string | null): void {
   if (next === token) return;
   token = next;
+  if (!persistSession) return;
   if (next && !canPersistSession()) {
     console.warn("[settings] OS encryption is unavailable; the sign-in lasts until the app quits");
     update({ sessionToken: null });

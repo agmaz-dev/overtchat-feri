@@ -91,7 +91,13 @@ function sameSearchConfiguration(
   );
 }
 
+const desktopSearch: WebBasics = {
+  webSearch: (input) => webSearch(input, [createDuckDuckGoSearchProvider()]),
+  fetchUrl,
+};
+
 function configuredSearchClient(): WebBasics {
+  if (process.env.OVERTCHAT_DESKTOP_LOCAL === "1") return desktopSearch;
   const configuration = configuredSearch();
   if (
     activeSearchClient &&

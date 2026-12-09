@@ -13,6 +13,7 @@ import { twoFactorRecovery } from "./two-factor";
 import { signInApproval, signInApprovalOtp } from "./sign-in-approval";
 import { isOidcCallback, oidcConfig, passwordLoginGate } from "./oidc";
 import { nativeSignIn } from "./native-sign-in";
+import { desktopLocalSignIn } from "./desktop-local";
 
 const extraTrustedOrigins =
   process.env.EXTRA_TRUSTED_ORIGINS?.split(",").map((s) => s.trim()).filter(Boolean) ?? [];
@@ -76,6 +77,7 @@ export const auth = betterAuth({
     initialSetup(),
     passwordLoginGate(),
     nativeSignIn(),
+    ...(process.env.OVERTCHAT_DESKTOP_LOCAL === "1" ? [desktopLocalSignIn()] : []),
     ...(oidc
       ? [
           genericOAuth({

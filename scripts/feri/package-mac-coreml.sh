@@ -25,6 +25,22 @@ cp speech/apple/server.py "$resources/"
 cp "$build_dir/swift/release/OvertChatParakeet" "$resources/parakeet/"
 cp "$build_dir/swift/checkouts/FluidAudio/LICENSE" "$resources/parakeet/FluidAudio-LICENSE.txt"
 ditto "$model_dir" "$resources/parakeet/parakeet-tdt-0.6b-v3-coreml"
+if [[ ${OVERTCHAT_BUILD_LOCAL_BACKEND:-0} == 1 ]]; then
+  standalone="apps/web/.next/standalone"
+  backend="$app/Contents/Resources/overtchat-local"
+  test -f "$standalone/apps/web/server.js"
+  ditto "$standalone" "$backend"
+  ditto apps/web/.next/static "$backend/apps/web/.next/static"
+  ditto apps/web/public "$backend/apps/web/public"
+  test -f "$backend/apps/web/drizzle/meta/_journal.json"
+  python3 scripts/feri/bundle-local-node.py /opt/homebrew/opt/node@22/bin/node "$backend/runtime"
+  "$backend/runtime/bin/node" -e '
+    const root = require("node:path").resolve(process.argv[1]);
+    const Database = require(require.resolve("better-sqlite3", { paths: [root] }));
+    new Database(":memory:").prepare("SELECT 1").get();
+  ' "$backend/apps/web"
+fi
+
 codesign --force -s AB3FBE4D2A5AA0F881BD90A24691BF09F8B31AA6 "$resources/parakeet/OvertChatParakeet"
 codesign --force --deep -s AB3FBE4D2A5AA0F881BD90A24691BF09F8B31AA6 "$app"
 codesign --verify --deep --strict "$app"

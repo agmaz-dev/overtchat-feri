@@ -17,7 +17,11 @@ const MAX_SPEECH_CHARS = 5_000;
 const SPEECH_FORMATS = new Set(["aac", "flac", "mp3", "opus", "pcm", "wav"]);
 
 function apiEndpoint(baseUrl: string, path: string): string {
-  const normalized = baseUrl.replace(/\/$/u, "");
+  const endpoint = new URL(baseUrl);
+  if (process.env.OVERTCHAT_DESKTOP_LOCAL === "1" && endpoint.hostname === "host.docker.internal") {
+    endpoint.hostname = "127.0.0.1";
+  }
+  const normalized = endpoint.toString().replace(/\/$/u, "");
   return `${normalized}${normalized.endsWith("/v1") ? "" : "/v1"}${path}`;
 }
 

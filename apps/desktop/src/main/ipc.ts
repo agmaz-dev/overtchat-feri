@@ -23,6 +23,7 @@ import { signInWithBrowser } from "./browser-sign-in";
 import { applyColorScheme, getMainWindow, getShellWindowState, isAppSender, restartUi, revealWindow } from "./window";
 import { showInSideBrowser, toggleSideBrowser } from "./side-browser";
 import { setTunnel, tunnelState } from "./tunnel";
+import { hasLocalBackend } from "./local-backend";
 import { checkDesktopUpdates, desktopUpdates, downloadDesktopUpdate, installDesktopUpdate, setUpdateOrigin } from "./updates";
 
 function fromApp(event: IpcMainInvokeEvent | IpcMainEvent): boolean {
@@ -62,6 +63,9 @@ async function boot(): Promise<BootState> {
 }
 
 async function connect(address: string): Promise<ConnectResult> {
+  if (hasLocalBackend()) {
+    return { ok: false, message: "Diese App ist mit dem lokalen Server verbunden." };
+  }
   const origin = typeof address === "string" ? serverOrigin(address) : null;
   if (!origin) {
     return {
@@ -124,6 +128,7 @@ export function registerIpc(): void {
     return discovery;
   });
   handle(IPC.changeServer, () => {
+    if (hasLocalBackend()) return;
     clearServer();
     setUpdateOrigin(null);
     restartUi();
@@ -150,8 +155,8 @@ export function registerIpc(): void {
     if (!win || typeof url !== "string" || !/^https:\/\//.test(url)) return;
     showInSideBrowser(win, url);
   });
-  handle(IPC.tunnelState, () => tunnelState());
-  handle(IPC.tunnelSet, (enabled: unknown) => setTunnel(enabled === true));
+  handle(IPC.tunnelState, () => hasLocalBackend() ? { installed: false, running: false } : tunnelState());
+  handle(IPC.tunnelSet, (enabled: unknown) => setTunnel(!hasLocalBackend() && enabled === true));
   handle(IPC.systemIdle, () => powerMonitor.getSystemIdleTime());
   handle(IPC.signInWithProvider, signInWithProvider);
   ipcMain.on(IPC.theme, (event, scheme: ColorScheme) => {

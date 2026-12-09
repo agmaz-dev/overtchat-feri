@@ -7,10 +7,7 @@
  * (Fraunces, via --font-brand) and code (Geist Mono) are fixed. The choice lives
  * in localStorage — no DB, no migration, per-browser.
  *
- * NOTE: the actual `next/font/google` calls must stay top-level in `layout.tsx`;
- * this module only owns the ids, labels, storage key, and the value written to
- * `--app-font-sans`. Keep `cssValue`'s `var(--font-*)` names aligned with the
- * `variable` strings in `layout.tsx`.
+ * Keep the `var(--font-*)` names aligned with app/fonts.css.
  */
 
 export const FONT_STORAGE_KEY = "overtchat_font_sans";

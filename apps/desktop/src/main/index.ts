@@ -12,6 +12,7 @@ import { getMainWindow, openMainWindow } from "./window";
 import { startUpdates } from "./updates";
 import { startSpeechService, stopSpeechService } from "./speech";
 import { switchTunnelOffAtStart } from "./tunnel";
+import { hasLocalBackend, startLocalBackend, stopLocalBackend } from "./local-backend";
 import { watchSideBrowserRequests } from "./side-browser";
 
 app.setName("OvertChat Feri");
@@ -46,8 +47,18 @@ if (!app.requestSingleInstanceLock()) {
     contents.on("will-attach-webview", (event) => event.preventDefault());
   });
 
-  void app.whenReady().then(() => {
-    loadSettings();
+  void app.whenReady().then(async () => {
+    const local = hasLocalBackend();
+    loadSettings(!local);
+    if (local) {
+      try {
+        await startLocalBackend(app.getPath("userData"));
+      } catch (error) {
+        dialog.showErrorBox("OvertChat Feri", error instanceof Error ? error.message : String(error));
+        app.quit();
+        return;
+      }
+    }
     applyStoredLanguage();
     app.setAboutPanelOptions({
       applicationName: "OvertChat Feri",
@@ -74,6 +85,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on("before-quit", flushSettings);
   app.on("will-quit", stopSpeechService);
+  app.on("will-quit", stopLocalBackend);
 
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
