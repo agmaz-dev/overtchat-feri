@@ -50,7 +50,8 @@ export async function startLocalBackend(userData: string): Promise<void> {
       if (ready?.ok) {
         const response = await fetch(`${origin}/api/auth/desktop-local-session`, {
           method: "POST",
-          headers: { "x-overtchat-desktop-bootstrap": bootstrap },
+          headers: { "Content-Type": "application/json", "x-overtchat-desktop-bootstrap": bootstrap },
+          body: "{}",
           signal: AbortSignal.timeout(5000),
           redirect: "error",
         });
