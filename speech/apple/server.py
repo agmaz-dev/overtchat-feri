@@ -14,6 +14,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
@@ -129,6 +130,8 @@ def wav_header() -> bytes:
                        16, 1, 1, 24000, 48000, 2, 16, b"data", 0xFFFFFFFF)
 
 
+STT_IDLE_SECONDS = 120
+
 class Models:
     """Construct, warm, and use all runtime state on the same worker thread."""
     def __init__(self, enabled: list[str]):
@@ -148,15 +151,31 @@ class Models:
             self.tts = "phonon"
             self.voices = {TTS_VOICE: self.phonon_voice}
             list(self.speech("Sprache ist bereit.", TTS_VOICE, 1.0))
+        self.stt_root = None
+        self.stt_used = 0.0
         if "stt" in enabled:
             import mlx.core as mx
-            from parakeet_mlx import from_pretrained
             if not mx.metal.is_available():
                 raise RuntimeError("Apple Metal is unavailable")
-            root = snapshot_download("mlx-community/parakeet-tdt-0.6b-v3", revision=PARAKEET_REVISION,
-                                     allow_patterns=["config.json", "model.safetensors"])
-            self.stt = from_pretrained(root)
-            self.transcribe(np.zeros(16000, dtype=np.float32))
+            # OvertChat Feri: only fetch the files now; the model is loaded on first use
+            # and unloaded after STT_IDLE_SECONDS, like Jan. Idle memory stays small.
+            self.stt_root = snapshot_download("mlx-community/parakeet-tdt-0.6b-v3", revision=PARAKEET_REVISION,
+                                              allow_patterns=["config.json", "model.safetensors"])
+
+    def load_stt(self):
+        if self.stt is None:
+            from parakeet_mlx import from_pretrained
+            self.stt = from_pretrained(self.stt_root)
+        self.stt_used = time.monotonic()
+
+    def unload_idle(self):
+        """Frees the speech model and MLX's GPU cache after a quiet spell."""
+        if self.stt is not None and time.monotonic() - self.stt_used > STT_IDLE_SECONDS:
+            import gc
+            import mlx.core as mx
+            self.stt = None
+            gc.collect()
+            mx.clear_cache()
 
     def speech(self, text: str, voice: str, speed: float):
         """Speak sentence by sentence so playback starts before the whole answer is ready."""
@@ -197,8 +216,14 @@ class Models:
                 if stopped is not None and stopped.is_set():
                     raise InterruptedError("Transcription cancelled")
             check_cancelled()
-            return self.stt.transcribe(str(path), chunk_duration=120,
-                                       overlap_duration=15, chunk_callback=check_cancelled).text.strip()
+            self.load_stt()
+            try:
+                return self.stt.transcribe(str(path), chunk_duration=120,
+                                           overlap_duration=15, chunk_callback=check_cancelled).text.strip()
+            finally:
+                import mlx.core as mx
+                self.stt_used = time.monotonic()
+                mx.clear_cache()
 
 
 class Worker:
@@ -249,7 +274,16 @@ def create_app(config: dict, model_factory=Models) -> FastAPI:
             os.environ["PATH"] = str(binary_dir) + os.pathsep + os.environ.get("PATH", "")
             worker.models = await asyncio.get_running_loop().run_in_executor(worker.executor, model_factory, enabled)
             ready = True
+
+            async def unload_loop():
+                while True:
+                    await asyncio.sleep(30)
+                    if worker.pending == 0 and hasattr(worker.models, "unload_idle"):
+                        await asyncio.get_running_loop().run_in_executor(worker.executor, worker.models.unload_idle)
+
+            unloader = asyncio.create_task(unload_loop())
             yield
+            unloader.cancel()
         finally:
             ready = False
             await asyncio.to_thread(worker.executor.shutdown, wait=True, cancel_futures=True)
