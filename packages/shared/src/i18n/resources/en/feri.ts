@@ -309,7 +309,7 @@ export const feri = {
     on: "On",
     rowTask: "Task for {{name}}",
     commonTask: "Shared task (optional if everyone has their own task)",
-    folderAuto: "Folder: automatic (~/Desktop/OvertChat-Team)",
+    folderAuto: "Folder: automatic (~/Desktop/Claude/OvertChat-Team)",
     folderPick: "Choose folder …",
     folderReset: "Automatic",
     alone: "{{name}} works alone",

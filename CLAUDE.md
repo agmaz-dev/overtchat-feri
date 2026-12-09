@@ -1,5 +1,7 @@
 # OvertChat Feri – Projektstand
 
+Ort: `~/Desktop/Claude/overtchat-feri` (seit 09.12.2026; vorher ~/Projekte). Regel: nur im freigegebenen Ordner `~/Desktop/Claude` arbeiten und anlegen; außerhalb nichts ohne Rückfrage.
+
 Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/overtchat-feri (privat).
 
 ## Stand (2026-12-06)
@@ -83,7 +85,7 @@ Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/
 - Läuft ohne Host Connector: der lokale KI-Dienst (`scripts/feri/local-ai/server.py`, `/api/team/start|stop`, `/api/team/runs`) startet die CLIs direkt: Claude Code (`-p`, acceptEdits + WebSearch/WebFetch), Codex (`exec -s workspace-write`), Gemini/Antigravity (`agy -p`), Hermes (`-z`), lokales Modell (über ensure_runtime) und OpenRouter (Schlüssel fügt die Web-Route serverseitig ein).
 - Agenten-Seite ist ein laufender Chat (Verlauf in `~/.local/share/overtchat/local-ai/team-chats.json`, frühere Verläufe wählbar, Nachfragen behalten den Zusammenhang über den mitgeschickten Verlauf).
 - Team = Hierarchie: der Nutzer spricht nur mit dem Leiter; der Leiter entscheidet selbst, ob er allein antwortet oder Teilaufgaben an Helfer gibt; Helfer berichten nur dem Leiter (im Chat zugeklappt). Einzeln: jeder Eingeschaltete antwortet direkt.
-- Ordner optional: ohne Wahl automatisch `~/OvertChat-Team/<Datum Uhrzeit>`.
+- Ordner optional: ohne Wahl automatisch `~/Desktop/Claude/OvertChat-Team/<Datum Uhrzeit>`.
 - Team-Seite `apps/web/components/feri/TeamView.tsx` mit Fortschritt-Karte (Status je Agent, Ausgabe aufklappbar, Ergebnis als Markdown, Stoppen, Ordner öffnen).
 - Getestet: Claude, Codex, Gemini einzeln und als Team, lokales Modell. Hermes scheitert am Nous-Guthaben (Kontoproblem, wird als Fehler gezeigt). OpenRouter erst nach Einspielen testbar.
 - Eingespielt 09.12.2026: Server `overtchat-feri-app:0.38.0-de-9` (Sicherungen `stack.env.vor-de-9`, `/app/data/chat.vor-de-9.db`). Mac-App gebaut, signiert, als `OvertChat-Feri-Mac.zip` im Projektordner (nicht im Git).

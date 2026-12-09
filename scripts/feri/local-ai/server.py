@@ -619,7 +619,7 @@ def list_agents(force: bool = False) -> list[dict]:
 
 # --------------------------------------------------------------------------- Team (Agenten)
 
-TEAM_DIR = HOME / "Desktop" / "OvertChat-Team"
+TEAM_DIR = HOME / "Desktop" / "Claude" / "OvertChat-Team"
 TEAM_NAMES = {"cc": "Claude Code", "cx": "Codex", "ag": "Gemini / Antigravity", "he": "Hermes",
               "lo": "Lokales Modell", "or": "OpenRouter"}
 TEAM_TIMEOUT = 60 * 60
