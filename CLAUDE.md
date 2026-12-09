@@ -89,3 +89,4 @@ Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/
 - Team-Seite `apps/web/components/feri/TeamView.tsx` mit Fortschritt-Karte (Status je Agent, Ausgabe aufklappbar, Ergebnis als Markdown, Stoppen, Ordner öffnen).
 - Getestet: Claude, Codex, Gemini einzeln und als Team, lokales Modell. Hermes scheitert am Nous-Guthaben (Kontoproblem, wird als Fehler gezeigt). OpenRouter erst nach Einspielen testbar.
 - Eingespielt 09.12.2026: Server `overtchat-feri-app:0.38.0-de-9` (Sicherungen `stack.env.vor-de-9`, `/app/data/chat.vor-de-9.db`). Mac-App gebaut, signiert, als `OvertChat-Feri-Mac.zip` im Projektordner (nicht im Git).
+- 09.12.2026 aufgeräumt: alte Docker-Abbilder (de bis de-7, aktuell, apkbuilder, Upstream-ghcr) und Bauspeicher gelöscht; bleiben de-9 (läuft) und de-8 (Rückfall). ~/.local/share/overtchat bleibt dort (App-Pfade fest).
