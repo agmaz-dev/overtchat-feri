@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { setServer, setSessionToken } from "./settings";
 
@@ -34,7 +35,7 @@ export async function startLocalBackend(userData: string): Promise<void> {
       BETTER_AUTH_SECRET: randomBytes(32).toString("base64url"),
       OVERTCHAT_DESKTOP_LOCAL: "1",
       OVERTCHAT_DESKTOP_BOOTSTRAP: bootstrap,
-      FERI_LOCAL_AI_URL: "http://127.0.0.1:5095",
+      FERI_LOCAL_AI_TOKEN_FILE: path.join(os.homedir(), ".local/share/overtchat/local-ai/token"),
     },
   });
   backend = child;

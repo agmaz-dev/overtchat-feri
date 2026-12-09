@@ -1,8 +1,21 @@
 import "server-only";
+import { readFileSync } from "node:fs";
 import { readFeriSettings } from "@/lib/feri/settings";
 
 /** Where the Mac's local AI service is reachable from this server. */
 export function localAiConnection(): { url: string; token: string } {
+  if (process.env.OVERTCHAT_DESKTOP_LOCAL === "1") {
+    const file = process.env.FERI_LOCAL_AI_TOKEN_FILE;
+    let token = "";
+    if (file) {
+      try {
+        token = readFileSync(file, "utf8").trim();
+      } catch {
+        // The local service may not have been provisioned on this Mac yet.
+      }
+    }
+    return { url: "http://127.0.0.1:5095", token };
+  }
   const stored = readFeriSettings().localAi ?? {};
   return {
     url: (process.env.FERI_LOCAL_AI_URL ?? stored.url ?? "http://host.docker.internal:5095").replace(/\/$/, ""),
