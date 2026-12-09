@@ -625,6 +625,50 @@ TEAM_NAMES = {"cc": "Claude Code", "cx": "Codex", "ag": "Gemini / Antigravity", 
 TEAM_TIMEOUT = 60 * 60
 team_lock = threading.Lock()
 team_runs: dict[str, dict] = {}
+TEAM_CHATS_FILE = STATE_DIR / "team-chats.json"
+team_chats: dict[str, dict] = {}
+
+
+def _load_team_chats() -> None:
+    try:
+        data = json.loads(TEAM_CHATS_FILE.read_text())
+    except Exception:  # noqa: BLE001
+        return
+    for chat in data.get("chats", []):
+        for run in chat.get("runs", []):
+            if run.get("status") == "running":
+                run["status"] = "stopped"
+                for m in run.get("members", []):
+                    if m.get("status") in ("running", "waiting"):
+                        m.update(status="error", error="Abgebrochen (Dienst neu gestartet).")
+            team_runs[run["id"]] = run
+        team_chats[chat["id"]] = chat
+
+
+def _save_team_chats() -> None:
+    with team_lock:
+        chats = sorted(team_chats.values(), key=lambda c: c["updated"], reverse=True)[:100]
+        data = {"chats": [c | {"runs": [team_public(r) for r in c["runs"]]} for c in chats]}
+    tmp = TEAM_CHATS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False))
+    tmp.replace(TEAM_CHATS_FILE)
+
+
+def _history(chat: dict, limit: int = 16000) -> str:
+    """Earlier turns of a team chat as plain text, newest last."""
+    parts = []
+    for run in chat["runs"]:
+        if run["mode"] == "single":
+            for m in run["members"]:
+                ask = m.get("task") or run["task"]
+                if m.get("result"):
+                    parts.append(f"Nutzer an {m['name']}: {ask}\n{m['name']}: {m['result']}")
+        else:
+            lead = next((m for m in run["members"] if m["role"] == "l"), None)
+            if lead and lead.get("result"):
+                parts.append(f"Nutzer: {run['task']}\nTeam ({lead['name']} leitet): {lead['result']}")
+    text = "\n\n".join(parts)
+    return text[-limit:]
 
 
 def _tail(text: str, limit: int = 6000) -> str:
@@ -684,6 +728,9 @@ def _run_cli(run: dict, member: dict, cmd: list[str], folder: str, result_file: 
 def team_ask(run: dict, member: dict, prompt: str) -> str:
     """One task for one team member; returns its answer."""
     mid, folder = member["id"], run["folder"]
+    if run.get("history"):
+        prompt = (f"Bisheriger Verlauf dieses Chats (zum Zusammenhang):\n{run['history']}\n\n"
+                  f"Neue Nachricht:\n{prompt}")
     if mid == "lo":
         model = run["models"].get("lo")
         if not model:
@@ -760,26 +807,46 @@ def _team_flow(run: dict) -> None:
         if not helpers:
             _work(run, lead, run["task"])
             return
-        # 1. Plan: the lead splits the task.
+        # 1. The lead answers the user itself or hands parts to its helpers.
         lead["phase"] = "plan"
         roster = "\n".join(f'- "{h["id"]}": {TEAM_NAMES[h["id"]]}' for h in helpers)
         plan_prompt = (
-            f"Du leitest ein Team. Auftrag:\n{run['task']}\n\nHelfer (id: Name):\n{roster}\n\n"
-            "Teile den Auftrag in Teilaufgaben für die Helfer auf (Gemini / Antigravity eignet sich für "
-            "Recherche mit Google-Suche). Antworte NUR mit JSON in dieser Form, ohne weiteren Text:\n"
-            '{"aufgaben": [{"helfer": "<id>", "aufgabe": "<Teilaufgabe>"}]}'
+            f"Du bist der Leiter eines Teams und sprichst als Einziger mit dem Nutzer. Nachricht des Nutzers:\n"
+            f"{run['task']}\n\nDeine Helfer (id: Name) arbeiten nur für dich, nie direkt mit dem Nutzer:\n{roster}\n\n"
+            "Entscheide selbst: Kannst du die Nachricht allein gut beantworten (z. B. Frage, kurze Sache), "
+            "dann tu es. Brauchst du Hilfe (z. B. Recherche – Gemini / Antigravity hat Google-Suche – oder "
+            "größere Arbeit), gib Teilaufgaben an passende Helfer. Antworte NUR mit JSON, ohne weiteren Text:\n"
+            '{"aufgaben": [{"helfer": "<id>", "aufgabe": "<Teilaufgabe>"}], "antwort": "<deine Antwort an den Nutzer, '
+            'nur wenn aufgaben leer ist>"}'
         )
         _work(run, lead, plan_prompt)
         plan = _plan_json(lead.get("result") or "") if lead["status"] == "done" else None
-        if lead["status"] == "done":
-            # The plan is not the result: the lead waits for the helpers now.
-            lead.update(status="waiting", result=None, phase="wait")
-        tasks = {h["id"]: run["task"] for h in helpers}
-        if plan:
-            for item in plan.get("aufgaben") or []:
-                hid, text = item.get("helfer"), item.get("aufgabe")
-                if hid in tasks and text:
-                    tasks[hid] = str(text)
+        picked = {i.get("helfer") for i in (plan or {}).get("aufgaben") or [] if i.get("aufgabe")}
+        for h in helpers:
+            if h["id"] not in picked:
+                h["status"] = "skipped"
+        if lead["status"] != "done":
+            return
+        if plan is None:
+            return  # No JSON: the lead answered directly; keep its text as the answer.
+        if not [i for i in plan.get("aufgaben") or [] if i.get("helfer") in {h["id"] for h in helpers}]:
+            if plan.get("antwort"):
+                lead["result"] = str(plan["antwort"])
+                return
+            lead["phase"] = "final"
+            _work(run, lead, run["task"])
+            return
+        # The plan is not the answer: the lead waits for its helpers now.
+        lead.update(status="waiting", result=None, phase="wait")
+        tasks: dict[str, str] = {}
+        for item in plan.get("aufgaben") or []:
+            hid, text = item.get("helfer"), item.get("aufgabe")
+            if hid in {h["id"] for h in helpers} and text:
+                tasks[hid] = (tasks[hid] + "\n" if hid in tasks else "") + str(text)
+        unused = [h for h in helpers if h["id"] not in tasks]
+        for h in unused:
+            h.update(status="skipped")
+        helpers = [h for h in helpers if h["id"] in tasks]
         run["plan"] = [{"id": h["id"], "task": tasks[h["id"]]} for h in helpers]
         for h in helpers:
             h["task"] = tasks[h["id"]]
@@ -795,13 +862,20 @@ def _team_flow(run: dict) -> None:
             f"### {TEAM_NAMES[h['id']]}\n" + (_tail(h.get("result") or "", 8000) if h["status"] == "done"
                                               else f"(Fehler: {h.get('error')})")
             for h in helpers)
-        _work(run, lead, f"Auftrag:\n{run['task']}\n\nErgebnisse deiner Helfer:\n{results}\n\n"
-                         "Prüfe die Ergebnisse, führe sie zusammen und gib das fertige Gesamtergebnis aus.")
+        _work(run, lead, f"Nachricht des Nutzers:\n{run['task']}\n\nErgebnisse deiner Helfer:\n{results}\n\n"
+                         "Prüfe die Ergebnisse, führe sie zusammen und antworte dem Nutzer mit dem fertigen Ergebnis.")
     finally:
         run["status"] = "stopped" if run.get("stopped") else (
-            "error" if all(m["status"] == "error" for m in run["members"]) else "done")
+            "error" if all(m["status"] in ("error", "skipped") for m in run["members"]) else "done")
         run["ended"] = time.time()
         run.pop("openrouterKey", None)
+        chat = team_chats.get(run.get("chatId") or "")
+        if chat:
+            chat["updated"] = time.time()
+        try:
+            _save_team_chats()
+        except Exception as e:  # noqa: BLE001
+            log("team chats save", e)
 
 
 def team_start(body: dict) -> dict:
@@ -820,7 +894,8 @@ def team_start(body: dict) -> dict:
             raise RuntimeError("Mindestens einen Agenten einschalten.")
         if not task and any(not str(m.get("task") or "").strip() for m in raw):
             raise RuntimeError("Jeder eingeschaltete Agent braucht einen Auftrag.")
-    folder = str(body.get("folder") or "").strip()
+    chat = team_chats.get(str(body.get("chatId") or ""))
+    folder = str(body.get("folder") or "").strip() or (chat["folder"] if chat else "")
     if not folder:
         folder = str(TEAM_DIR / datetime.now().strftime("%Y-%m-%d %H-%M"))
     Path(folder).expanduser().mkdir(parents=True, exist_ok=True)
@@ -833,16 +908,24 @@ def team_start(body: dict) -> dict:
                      "task": str(m.get("task") or "").strip(), "status": "waiting", "output": "",
                      "result": None, "error": None} for m in raw],
     }
+    title = task or next((m["task"] for m in run["members"] if m["task"]), "")
     with team_lock:
+        if not chat:
+            chat = {"id": uuid.uuid4().hex[:10], "title": title[:80], "folder": run["folder"],
+                    "created": time.time(), "updated": time.time(), "runs": []}
+            team_chats[chat["id"]] = chat
+        run["history"] = _history(chat)
+        run["chatId"] = chat["id"]
+        chat["runs"].append(run)
+        chat["updated"] = time.time()
         team_runs[run["id"]] = run
-        for old in sorted(team_runs.values(), key=lambda r: r["created"])[:-20]:
-            team_runs.pop(old["id"], None)
+    _save_team_chats()
     threading.Thread(target=_team_flow, args=(run,), daemon=True).start()
     return team_public(run)
 
 
 def team_public(run: dict) -> dict:
-    return {k: v for k, v in run.items() if k not in ("openrouterKey", "models")} | {
+    return {k: v for k, v in run.items() if k not in ("openrouterKey", "models", "history", "stopped")} | {
         "members": [{k: v for k, v in m.items() if k != "pid"} for m in run["members"]]}
 
 
@@ -946,6 +1029,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"agents": list_agents("fresh" in url.query)})
         if url.path == "/api/tuned":
             return self._json(200, {"models": list_tuned()})
+        if url.path == "/api/team/chats":
+            chats = sorted(team_chats.values(), key=lambda c: c["updated"], reverse=True)
+            return self._json(200, {"chats": [{k: c[k] for k in ("id", "title", "folder", "updated")} |
+                                              {"running": any(r["status"] == "running" for r in c["runs"])}
+                                              for c in chats]})
+        if url.path == "/api/team/chat":
+            chat = team_chats.get(parse_qs(url.query).get("id", [""])[0])
+            if not chat:
+                return self._json(404, {"error": "Chat nicht gefunden."})
+            return self._json(200, chat | {"runs": [team_public(r) for r in chat["runs"]]})
         if url.path == "/api/team/runs":
             runs = sorted(team_runs.values(), key=lambda r: r["created"], reverse=True)
             return self._json(200, {"runs": [team_public(r) for r in runs]})
@@ -1025,6 +1118,7 @@ def main():
     if not Path(TOKEN_FILE).exists():
         Path(TOKEN_FILE).write_text(uuid.uuid4().hex + uuid.uuid4().hex)
         os.chmod(TOKEN_FILE, 0o600)
+    _load_team_chats()
     log(f"Lokale KI läuft auf {HOST}:{PORT}, Modelle in {BASE}")
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
 

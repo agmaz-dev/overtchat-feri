@@ -251,7 +251,7 @@ export interface TeamMember {
   name: string;
   role: "l" | "h";
   task: string;
-  status: "waiting" | "running" | "done" | "error";
+  status: "waiting" | "running" | "done" | "error" | "skipped";
   phase?: "plan" | "wait" | "final";
   output: string;
   result: string | null;
@@ -261,6 +261,7 @@ export interface TeamMember {
 }
 
 export interface TeamRun {
+  chatId: string;
   id: string;
   mode: "team" | "single";
   task: string;
@@ -272,11 +273,33 @@ export interface TeamRun {
   members: TeamMember[];
 }
 
-/** OvertChat Feri: team runs on this Mac; polls while one is running. */
-export function useTeamRuns() {
+export interface TeamChatInfo {
+  id: string;
+  title: string;
+  folder: string;
+  updated: number;
+  running: boolean;
+}
+
+export interface TeamChat extends TeamChatInfo {
+  runs: TeamRun[];
+}
+
+/** OvertChat Feri: earlier team chats on this Mac. */
+export function useTeamChats() {
   return useQuery({
-    queryKey: ["feri", "team-runs"],
-    queryFn: () => localAi<{ runs: TeamRun[] }>("team/runs"),
+    queryKey: ["feri", "team-chats"],
+    queryFn: () => localAi<{ chats: TeamChatInfo[] }>("team/chats"),
+    retry: false,
+  });
+}
+
+/** OvertChat Feri: one team chat; polls while an answer is running. */
+export function useTeamChat(id: string) {
+  return useQuery({
+    queryKey: ["feri", "team-chat", id],
+    queryFn: () => localAi<TeamChat>(`team/chat?id=${encodeURIComponent(id)}`),
+    enabled: !!id,
     retry: false,
     refetchInterval: (query) => (query.state.data?.runs.some((r) => r.status === "running") ? 1500 : false),
   });
