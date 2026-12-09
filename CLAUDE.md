@@ -78,3 +78,10 @@ Fork von yoloyash/overtchat (MIT), angepasst für Feridun. Ziel-Repo: agmaz-dev/
 - Regel: Korrekturen nur lokal sammeln; pushen/bauen/einspielen gebündelt erst auf Feridun's Zeichen.
 - 09.12.2026: Bildmodelle (MLX mit vision_config) starten über mlx-vlm 0.8.4 (Port 5098, wartet auf /health model_ready); im venv installiert. llama.cpp bewusst nicht installiert (GGUF läuft daher nicht).
 - Signatur: eigenes Zertifikat „OvertChat Feri Lokal“ im Anmelde-Schlüsselbund (Hash AB3FBE4D2A5AA0F881BD90A24691BF09F8B31AA6). Nach lokalem Bau: `codesign --force --deep -s AB3FBE4D2A5AA0F881BD90A24691BF09F8B31AA6 "apps/desktop/release/mac-arm64/OvertChat Feri.app"`. Damit fragt der Schlüsselbund nicht mehr nach jedem Bau.
+
+## Agenten/Team neu (09.12.2026, lokal, noch nicht gebaut)
+- Läuft ohne Host Connector: der lokale KI-Dienst (`scripts/feri/local-ai/server.py`, `/api/team/start|stop`, `/api/team/runs`) startet die CLIs direkt: Claude Code (`-p`, acceptEdits + WebSearch/WebFetch), Codex (`exec -s workspace-write`), Gemini/Antigravity (`agy -p`), Hermes (`-z`), lokales Modell (über ensure_runtime) und OpenRouter (Schlüssel fügt die Web-Route serverseitig ein).
+- Modi: Team (ein Leiter plant als JSON, Helfer parallel, Leiter führt zusammen; ohne Helfer arbeitet der Leiter allein) und Einzeln (jeder Eingeschaltete mit eigener Aufgabe, parallel).
+- Ordner optional: ohne Wahl automatisch `~/OvertChat-Team/<Datum Uhrzeit>`.
+- Team-Seite `apps/web/components/feri/TeamView.tsx` mit Fortschritt-Karte (Status je Agent, Ausgabe aufklappbar, Ergebnis als Markdown, Stoppen, Ordner öffnen).
+- Getestet: Claude, Codex, Gemini einzeln und als Team, lokales Modell. Hermes scheitert am Nous-Guthaben (Kontoproblem, wird als Fehler gezeigt). OpenRouter erst nach Einspielen testbar.

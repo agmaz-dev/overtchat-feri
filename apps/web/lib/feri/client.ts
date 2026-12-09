@@ -243,3 +243,41 @@ export function guessCapabilities(id: string, pipeline?: string, tags: string[] 
   if (/cod(e|er|ex|ing)|devstral/.test(text)) caps += "c";
   return caps;
 }
+
+export type TeamMemberId = "cc" | "cx" | "ag" | "he" | "lo" | "or";
+
+export interface TeamMember {
+  id: TeamMemberId;
+  name: string;
+  role: "l" | "h";
+  task: string;
+  status: "waiting" | "running" | "done" | "error";
+  phase?: "plan" | "wait" | "final";
+  output: string;
+  result: string | null;
+  error: string | null;
+  started?: number;
+  ended?: number;
+}
+
+export interface TeamRun {
+  id: string;
+  mode: "team" | "single";
+  task: string;
+  status: "running" | "done" | "error" | "stopped";
+  folder: string;
+  created: number;
+  ended: number | null;
+  plan: { id: TeamMemberId; task: string }[] | null;
+  members: TeamMember[];
+}
+
+/** OvertChat Feri: team runs on this Mac; polls while one is running. */
+export function useTeamRuns() {
+  return useQuery({
+    queryKey: ["feri", "team-runs"],
+    queryFn: () => localAi<{ runs: TeamRun[] }>("team/runs"),
+    retry: false,
+    refetchInterval: (query) => (query.state.data?.runs.some((r) => r.status === "running") ? 1500 : false),
+  });
+}

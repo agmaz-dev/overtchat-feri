@@ -616,6 +616,250 @@ def list_agents(force: bool = False) -> list[dict]:
     _agent_cache.update(at=time.time(), data=out)
     return out
 
+
+# --------------------------------------------------------------------------- Team (Agenten)
+
+TEAM_DIR = HOME / "OvertChat-Team"
+TEAM_NAMES = {"cc": "Claude Code", "cx": "Codex", "ag": "Gemini / Antigravity", "he": "Hermes",
+              "lo": "Lokales Modell", "or": "OpenRouter"}
+TEAM_TIMEOUT = 60 * 60
+team_lock = threading.Lock()
+team_runs: dict[str, dict] = {}
+
+
+def _tail(text: str, limit: int = 6000) -> str:
+    return text if len(text) <= limit else "…" + text[-limit:]
+
+
+def _agent_path(member_id: str) -> str | None:
+    return next((a["path"] for a in list_agents() if a["id"] == member_id), None)
+
+
+def _http_chat(host: str, port: int | None, path: str, body: dict, headers: dict, https: bool = False) -> str:
+    conn = (http.client.HTTPSConnection(host, timeout=TEAM_TIMEOUT) if https
+            else http.client.HTTPConnection(host, port, timeout=TEAM_TIMEOUT))
+    conn.request("POST", path, json.dumps(body), {"Content-Type": "application/json", **headers})
+    resp = conn.getresponse()
+    data = json.loads(resp.read() or b"{}")
+    if resp.status >= 400:
+        message = (data.get("error") or {}).get("message") if isinstance(data.get("error"), dict) else data.get("error")
+        raise RuntimeError(str(message or f"HTTP {resp.status}")[:300])
+    return (data["choices"][0]["message"].get("content") or "").strip()
+
+
+def _run_cli(run: dict, member: dict, cmd: list[str], folder: str, result_file: Path | None = None) -> str:
+    proc = subprocess.Popen(cmd, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True)
+    member["pid"] = proc.pid
+    output = []
+    deadline = time.time() + TEAM_TIMEOUT
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        output.append(line)
+        member["output"] = _tail("".join(output))
+        if run.get("stopped") or time.time() > deadline:
+            break
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except Exception:  # noqa: BLE001
+            proc.terminate()
+    code = proc.wait()
+    member.pop("pid", None)
+    if run.get("stopped"):
+        raise RuntimeError("Gestoppt.")
+    text = "".join(output).strip()
+    if result_file and result_file.exists():
+        text = result_file.read_text(errors="replace").strip() or text
+    if code != 0:
+        raise RuntimeError(_tail(text, 400) or f"Beendet mit Fehlercode {code}.")
+    lowered = text.lower()
+    # Some CLIs print account problems as normal output and still exit with 0.
+    if any(sign in lowered for sign in ("requires available credits", "credits exhausted", "please log in",
+                                         "use /login to sign in", "not logged in")):
+        raise RuntimeError(_tail(text, 400))
+    return text
+
+
+def team_ask(run: dict, member: dict, prompt: str) -> str:
+    """One task for one team member; returns its answer."""
+    mid, folder = member["id"], run["folder"]
+    if mid == "lo":
+        model = run["models"].get("lo")
+        if not model:
+            raise RuntimeError("Kein lokales Modell geladen.")
+        port, name = ensure_runtime(model)
+        member["output"] = "Arbeitet …"
+        return _http_chat("127.0.0.1", port, "/v1/chat/completions",
+                          {"model": name, "messages": [{"role": "user", "content": prompt}],
+                           "max_tokens": 4000, "stream": False}, {})
+    if mid == "or":
+        model, key = run["models"].get("or"), run.get("openrouterKey")
+        if not model or not key:
+            raise RuntimeError("Kein OpenRouter-Modell oder Schlüssel eingerichtet.")
+        member["output"] = "Arbeitet …"
+        return _http_chat("openrouter.ai", None, "/api/v1/chat/completions",
+                          {"model": model, "messages": [{"role": "user", "content": prompt}]},
+                          {"Authorization": f"Bearer {key}"}, https=True)
+    path = _agent_path(mid)
+    if not path:
+        raise RuntimeError(f"{TEAM_NAMES[mid]} ist auf diesem Mac nicht installiert.")
+    if mid == "cc":
+        cmd = [path, "-p", prompt, "--permission-mode", "acceptEdits", "--allowedTools", "WebSearch", "WebFetch"]
+        return _run_cli(run, member, cmd, folder)
+    if mid == "cx":
+        out = STATE_DIR / f"team-{run['id']}-{mid}-{uuid.uuid4().hex[:6]}.txt"
+        cmd = [path, "exec", "-s", "workspace-write", "--skip-git-repo-check", "-C", folder, "-o", str(out), prompt]
+        try:
+            return _run_cli(run, member, cmd, folder, out)
+        finally:
+            out.unlink(missing_ok=True)
+    if mid == "ag":
+        return _run_cli(run, member, [path, "-p", prompt, "--dangerously-skip-permissions"], folder)
+    if mid == "he":
+        return _run_cli(run, member, [path, "-z", prompt], folder)
+    raise RuntimeError("Unbekanntes Teammitglied.")
+
+
+def _work(run: dict, member: dict, prompt: str) -> None:
+    member.update(status="running", started=time.time(), error=None)
+    try:
+        member["result"] = team_ask(run, member, prompt)
+        member["status"] = "done"
+    except Exception as e:  # noqa: BLE001
+        member.update(status="error", error=str(e)[:400])
+    member["ended"] = time.time()
+
+
+def _parallel(run: dict, jobs: list[tuple[dict, str]]) -> None:
+    threads = [threading.Thread(target=_work, args=(run, m, p), daemon=True) for m, p in jobs]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+
+def _plan_json(text: str) -> dict | None:
+    match = re.search(r"\{.*\}", text, re.S)
+    if not match:
+        return None
+    try:
+        return json.loads(match.group(0))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _team_flow(run: dict) -> None:
+    try:
+        members = run["members"]
+        if run["mode"] == "single":
+            _parallel(run, [(m, m["task"] or run["task"]) for m in members])
+            return
+        lead = next(m for m in members if m["role"] == "l")
+        helpers = [m for m in members if m["role"] == "h"]
+        if not helpers:
+            _work(run, lead, run["task"])
+            return
+        # 1. Plan: the lead splits the task.
+        lead["phase"] = "plan"
+        roster = "\n".join(f'- "{h["id"]}": {TEAM_NAMES[h["id"]]}' for h in helpers)
+        plan_prompt = (
+            f"Du leitest ein Team. Auftrag:\n{run['task']}\n\nHelfer (id: Name):\n{roster}\n\n"
+            "Teile den Auftrag in Teilaufgaben für die Helfer auf (Gemini / Antigravity eignet sich für "
+            "Recherche mit Google-Suche). Antworte NUR mit JSON in dieser Form, ohne weiteren Text:\n"
+            '{"aufgaben": [{"helfer": "<id>", "aufgabe": "<Teilaufgabe>"}]}'
+        )
+        _work(run, lead, plan_prompt)
+        plan = _plan_json(lead.get("result") or "") if lead["status"] == "done" else None
+        if lead["status"] == "done":
+            # The plan is not the result: the lead waits for the helpers now.
+            lead.update(status="waiting", result=None, phase="wait")
+        tasks = {h["id"]: run["task"] for h in helpers}
+        if plan:
+            for item in plan.get("aufgaben") or []:
+                hid, text = item.get("helfer"), item.get("aufgabe")
+                if hid in tasks and text:
+                    tasks[hid] = str(text)
+        run["plan"] = [{"id": h["id"], "task": tasks[h["id"]]} for h in helpers]
+        for h in helpers:
+            h["task"] = tasks[h["id"]]
+        if run.get("stopped"):
+            return
+        # 2. Helpers work in parallel.
+        _parallel(run, [(h, f"{tasks[h['id']]}\n\n(Teil des Gesamtauftrags: {run['task']})") for h in helpers])
+        if run.get("stopped"):
+            return
+        # 3. The lead brings the results together.
+        lead["phase"] = "final"
+        results = "\n\n".join(
+            f"### {TEAM_NAMES[h['id']]}\n" + (_tail(h.get("result") or "", 8000) if h["status"] == "done"
+                                              else f"(Fehler: {h.get('error')})")
+            for h in helpers)
+        _work(run, lead, f"Auftrag:\n{run['task']}\n\nErgebnisse deiner Helfer:\n{results}\n\n"
+                         "Prüfe die Ergebnisse, führe sie zusammen und gib das fertige Gesamtergebnis aus.")
+    finally:
+        run["status"] = "stopped" if run.get("stopped") else (
+            "error" if all(m["status"] == "error" for m in run["members"]) else "done")
+        run["ended"] = time.time()
+        run.pop("openrouterKey", None)
+
+
+def team_start(body: dict) -> dict:
+    mode = "single" if body.get("mode") == "single" else "team"
+    raw = [m for m in body.get("members") or [] if m.get("id") in TEAM_NAMES]
+    task = str(body.get("task") or "").strip()
+    if mode == "team":
+        leads = [m for m in raw if m.get("role") == "l"]
+        if len(leads) != 1:
+            raise RuntimeError("Genau ein Leiter wählen.")
+        raw = [m for m in raw if m.get("role") in ("l", "h")]
+        if not task:
+            raise RuntimeError("Bitte einen Auftrag eingeben.")
+    else:
+        if not raw:
+            raise RuntimeError("Mindestens einen Agenten einschalten.")
+        if not task and any(not str(m.get("task") or "").strip() for m in raw):
+            raise RuntimeError("Jeder eingeschaltete Agent braucht einen Auftrag.")
+    folder = str(body.get("folder") or "").strip()
+    if not folder:
+        folder = str(TEAM_DIR / datetime.now().strftime("%Y-%m-%d %H-%M"))
+    Path(folder).expanduser().mkdir(parents=True, exist_ok=True)
+    run = {
+        "id": uuid.uuid4().hex[:10], "mode": mode, "task": task, "status": "running",
+        "folder": str(Path(folder).expanduser()), "created": time.time(), "ended": None, "plan": None,
+        "models": {"lo": body.get("localModel"), "or": body.get("openrouterModel")},
+        "openrouterKey": body.get("openrouterKey"),
+        "members": [{"id": m["id"], "name": TEAM_NAMES[m["id"]], "role": m.get("role", "h"),
+                     "task": str(m.get("task") or "").strip(), "status": "waiting", "output": "",
+                     "result": None, "error": None} for m in raw],
+    }
+    with team_lock:
+        team_runs[run["id"]] = run
+        for old in sorted(team_runs.values(), key=lambda r: r["created"])[:-20]:
+            team_runs.pop(old["id"], None)
+    threading.Thread(target=_team_flow, args=(run,), daemon=True).start()
+    return team_public(run)
+
+
+def team_public(run: dict) -> dict:
+    return {k: v for k, v in run.items() if k not in ("openrouterKey", "models")} | {
+        "members": [{k: v for k, v in m.items() if k != "pid"} for m in run["members"]]}
+
+
+def team_stop(run_id: str) -> dict:
+    run = team_runs.get(run_id)
+    if not run:
+        raise RuntimeError("Lauf nicht gefunden.")
+    run["stopped"] = True
+    for m in run["members"]:
+        pid = m.get("pid")
+        if pid:
+            try:
+                os.killpg(pid, signal.SIGTERM)
+            except Exception:  # noqa: BLE001
+                pass
+    return team_public(run)
+
 # --------------------------------------------------------------------------- HTTP
 
 def gb_text(n: int) -> str:
@@ -702,6 +946,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"agents": list_agents("fresh" in url.query)})
         if url.path == "/api/tuned":
             return self._json(200, {"models": list_tuned()})
+        if url.path == "/api/team/runs":
+            runs = sorted(team_runs.values(), key=lambda r: r["created"], reverse=True)
+            return self._json(200, {"runs": [team_public(r) for r in runs]})
         if url.path == "/api/training":
             st = dict(training.state)
             st["uploads"] = [{"id": k, "name": v["name"], "count": len(v["chats"]) + len(v["texts"]),
@@ -751,6 +998,8 @@ class Handler(BaseHTTPRequestHandler):
                 p = Path(b["path"])
                 if BASE in p.parents or p == BASE:
                     subprocess.run(["open", "-R", str(p)])
+                elif any(str(p) == r["folder"] for r in team_runs.values()):
+                    subprocess.run(["open", str(p)])
                 return self._json(200, {"ok": True})
             if url.path == "/api/copy":
                 src, dest = Path(b["path"]), Path(os.path.expanduser(b.get("dest") or "~/Downloads"))
@@ -759,6 +1008,10 @@ class Handler(BaseHTTPRequestHandler):
                 target = dest / src.name
                 threading.Thread(target=shutil.copytree, args=(src, target), kwargs={"dirs_exist_ok": True}, daemon=True).start()
                 return self._json(200, {"ok": True, "target": str(target)})
+            if url.path == "/api/team/start":
+                return self._json(200, team_start(b))
+            if url.path == "/api/team/stop":
+                return self._json(200, team_stop(str(b.get("id") or "")))
             if url.path == "/api/choose-folder":
                 r = subprocess.run(["osascript", "-e", 'POSIX path of (choose folder with prompt "Zielordner wählen")'],
                                    capture_output=True, text=True)

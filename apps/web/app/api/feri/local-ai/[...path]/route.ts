@@ -1,6 +1,7 @@
 import { requireFeriAdmin } from "@/lib/feri/auth";
 import { localAiFetch } from "@/lib/feri/local-ai";
 import { huggingFaceToken } from "@/lib/feri/huggingface";
+import { openRouterKey } from "@/lib/feri/openrouter";
 
 type Params = { params: Promise<{ path: string[] }> };
 
@@ -15,6 +16,11 @@ async function forward(req: Request, { params }: Params, method: "GET" | "POST")
     if (body && target === "/api/download") {
       const token = await huggingFaceToken();
       if (token) body = JSON.stringify({ ...JSON.parse(new TextDecoder().decode(body)), hfToken: token });
+    }
+    // Team runs with an OpenRouter member use the saved key; the browser never sees it.
+    if (body && target === "/api/team/start") {
+      const key = await openRouterKey();
+      if (key) body = JSON.stringify({ ...JSON.parse(typeof body === "string" ? body : new TextDecoder().decode(body)), openrouterKey: key });
     }
     const response = await localAiFetch(target, {
       method,
