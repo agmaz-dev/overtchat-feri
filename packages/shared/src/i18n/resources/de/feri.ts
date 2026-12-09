@@ -308,6 +308,8 @@ export const feri: Translation["feri"] = {
     leads: "{{name}} leitet · {{count}} Helfer",
     progress: "Fortschritt",
     pickFolder: "Ordner wählen",
+    noFolder: "Erst Ordner wählen",
+    needFolder: "Wähle zuerst den Ordner, in dem das Team arbeiten soll. Dein Auftrag bleibt gespeichert.",
     leadNote: "Plant, verteilt, baut und führt alles zusammen",
     helperNote: "Arbeitet an einem Teil des Auftrags",
     noModel: "Kein Modell gewählt",

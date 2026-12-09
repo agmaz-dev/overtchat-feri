@@ -298,6 +298,8 @@ export const feri = {
     leads: "{{name}} leads · {{count}} helpers",
     progress: "Progress",
     pickFolder: "Choose folder",
+    noFolder: "Choose a folder first",
+    needFolder: "First choose the folder the team should work in. Your task is kept.",
     leadNote: "Plans, distributes, builds and merges everything",
     helperNote: "Works on part of the task",
     noModel: "No model selected",

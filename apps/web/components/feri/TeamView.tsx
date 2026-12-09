@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useNavigate, Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, Folder, FolderPlus, Globe, Monitor } from "lucide-react";
@@ -55,7 +55,8 @@ export function TeamView() {
   const { data: configs = [] } = useAdminModelConfigs();
   const [team, setTeam] = useLocalStorage<Record<MemberId, Role>>("feri.team", DEFAULT_TEAM);
   const [folder, setFolder] = useLocalStorage<string>("feri.teamFolder", "");
-  const [task, setTask] = useState("");
+  // Kept across pages, so picking a folder first does not lose the text.
+  const [task, setTask] = useLocalStorage<string>("feri.teamTask", "");
 
   const setups = useMemo(() => recentAgentSetups(connections.data ?? [], t), [connections.data, t]);
   const folders = useMemo(() => [...new Map(setups.map((s) => [s.workspacePath, s])).values()], [setups]);
@@ -100,7 +101,12 @@ export function TeamView() {
   };
 
   const start = () => {
-    if (!lead || !current || !task.trim() || !session?.user.id) return;
+    if (!lead || !task.trim() || !session?.user.id) return;
+    if (!current) {
+      toast.notice({ title: t("feri.agents.needFolder") });
+      void navigate({ to: "/settings/connections", search: { add: "1" } });
+      return;
+    }
     if (!available(lead) || !runner) {
       toast.error({ title: t("feri.agents.leadUnavailable", { name: nameOf(lead) }) });
       return;
@@ -126,6 +132,7 @@ export function TeamView() {
       ...lines,
     ].join("\n");
     writeComposerDraft(session.user.id, newAgentComposerDraftScope(), prompt);
+    setTask("");
     void navigate({ to: "/agents/new", search: { workspaceId: current.workspaceId, provider: PROVIDER[runner] } });
     toast.notice({ title: t("feri.agents.leads", { name: nameOf(lead), count: helpers.length }) });
   };
@@ -219,12 +226,16 @@ export function TeamView() {
           />
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border bg-accent/50 px-2 py-0.5 text-xs text-muted-foreground">
-              {lead ? t("feri.agents.leads", { name: nameOf(lead), count: helpers.length }) : t("feri.agents.noLead")}
+              {!lead
+                ? t("feri.agents.noLead")
+                : !current
+                  ? t("feri.agents.noFolder")
+                  : t("feri.agents.leads", { name: nameOf(lead), count: helpers.length })}
             </span>
             <button
               type="button"
               onClick={start}
-              disabled={!lead || !current || !task.trim()}
+              disabled={!lead || !task.trim()}
               aria-label={t("feri.tuning.start")}
               className="inline-flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground motion-colors active:translate-y-px disabled:opacity-40"
             >
