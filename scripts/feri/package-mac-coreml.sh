@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root"
+build_dir=${1:?Temporären Ausgabeordner außerhalb des Schreibtischs angeben}
+model_dir=${OVERTCHAT_PARAKEET_MODEL_DIR:-"/Applications/Jan Deutsch.app/Contents/Resources/parakeet-tdt-0.6b-v3-coreml"}
+export PATH="/opt/homebrew/opt/node@22/bin:$PATH"
+
+test -d "$model_dir"
+export CLANG_MODULE_CACHE_PATH="$build_dir/modules"
+swift build --build-system native --package-path speech/apple/coreml --scratch-path "$build_dir/swift" \
+  --cache-path "$build_dir/swift-cache" --config-path "$build_dir/swift-config" \
+  --security-path "$build_dir/swift-security" -c release -j 4
+package_args=(--arm64 --config.directories.output="$build_dir/desktop" --config.mac.minimumSystemVersion=14.0)
+if [[ -n ${OVERTCHAT_ELECTRON_DIST:-} ]]; then
+  package_args+=(--config.electronDist="$OVERTCHAT_ELECTRON_DIST")
+fi
+npm run package:mac -w apps/desktop -- "${package_args[@]}"
+
+app="$build_dir/desktop/mac-arm64/OvertChat Feri.app"
+resources="$app/Contents/Resources/overtchat-speech"
+mkdir -p "$resources/parakeet"
+cp speech/apple/server.py "$resources/"
+cp "$build_dir/swift/release/OvertChatParakeet" "$resources/parakeet/"
+ditto "$model_dir" "$resources/parakeet/parakeet-tdt-0.6b-v3-coreml"
+codesign --force -s AB3FBE4D2A5AA0F881BD90A24691BF09F8B31AA6 "$resources/parakeet/OvertChatParakeet"
+codesign --force --deep -s AB3FBE4D2A5AA0F881BD90A24691BF09F8B31AA6 "$app"
+codesign --verify --deep --strict "$app"
+ditto -c -k --keepParent "$app" "$build_dir/OvertChat-Feri-Mac.zip"
+mv "$build_dir/OvertChat-Feri-Mac.zip" "$root/OvertChat-Feri-Mac.zip"

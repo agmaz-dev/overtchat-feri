@@ -2,6 +2,7 @@
 import asyncio
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -122,19 +123,39 @@ class CodecTests(unittest.TestCase):
                 decoded = server.decode(blob)
                 self.assertAlmostEqual(len(decoded) / 16000, 20, delta=0.15)
 
-    def test_transcription_uses_upstream_chunking_and_cancellation(self):
-        from types import SimpleNamespace
-        from unittest.mock import Mock
+    def test_coreml_helper_is_reused_and_unloaded(self):
         models = server.Models.__new__(server.Models)
-        models.stt = SimpleNamespace(transcribe=Mock(return_value=SimpleNamespace(text=" transcript ")))
-        stop = threading.Event()
-        self.assertEqual(models.transcribe(np.zeros(16000), stop), "transcript")
-        options = models.stt.transcribe.call_args.kwargs
-        self.assertEqual(options["chunk_duration"], 120)
-        self.assertEqual(options["overlap_duration"], 15)
-        stop.set()
-        with self.assertRaises(InterruptedError):
-            options["chunk_callback"](120, 240)
+        models.stt = None
+        models.stt_binary = Path("OvertChatParakeet")
+        models.stt_model = Path("parakeet")
+        helper = """
+import json
+from pathlib import Path
+import sys
+import wave
+
+for line in sys.stdin:
+    with wave.open(str(Path(json.loads(line)["audioPath"])), "rb") as audio:
+        assert (audio.getframerate(), audio.getnchannels(), audio.getsampwidth()) == (16000, 1, 2)
+    print(json.dumps({"text": " transcript "}), flush=True)
+"""
+        popen = subprocess.Popen
+        with patch.object(server.subprocess, "Popen", side_effect=lambda _, **kwargs:
+                          popen([sys.executable, "-c", helper], **kwargs)) as start:
+            self.addCleanup(models.close)
+            self.assertEqual(models.transcribe(np.zeros(16000)), "transcript")
+            self.assertEqual(models.transcribe(np.zeros(16000)), "transcript")
+            start.assert_called_once()
+            process = models.stt
+            models.stt_used -= server.STT_IDLE_SECONDS
+            models.unload_idle()
+            self.assertIsNone(models.stt)
+            self.assertIsNotNone(process.poll())
+            stop = threading.Event()
+            stop.set()
+            with self.assertRaises(InterruptedError):
+                models.transcribe(np.zeros(16000), stop)
+            start.assert_called_once()
 
     def test_mobile_m4a_with_trailing_index_is_decoded(self):
         with tempfile.TemporaryDirectory() as directory:

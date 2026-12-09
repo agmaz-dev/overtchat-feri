@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import queue
 import secrets
-import shutil
+import select
 import struct
 import subprocess
 import tempfile
@@ -32,7 +32,6 @@ TTS_MODEL = "phonon"
 TTS_MODELS = {"phonon", "kokoro"}
 TTS_VOICE = "anton"
 STT_MODEL = "parakeet-tdt-0.6b-v3"
-PARAKEET_REVISION = "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15"
 MAX_UPLOAD = 25 * 1024 * 1024
 MAX_AUDIO_SECONDS = 600
 FORMATS = {"pcm": "audio/pcm", "wav": "audio/wav", "mp3": "audio/mpeg",
@@ -135,7 +134,6 @@ STT_IDLE_SECONDS = 120
 class Models:
     """Construct, warm, and use all runtime state on the same worker thread."""
     def __init__(self, enabled: list[str]):
-        from huggingface_hub import snapshot_download
         self.tts = self.stt = None
         self.pipelines = {}
         self.voices: dict[str, Path] = {}
@@ -151,31 +149,26 @@ class Models:
             self.tts = "phonon"
             self.voices = {TTS_VOICE: self.phonon_voice}
             list(self.speech("Sprache ist bereit.", TTS_VOICE, 1.0))
-        self.stt_root = None
         self.stt_used = 0.0
         if "stt" in enabled:
-            import mlx.core as mx
-            if not mx.metal.is_available():
-                raise RuntimeError("Apple Metal is unavailable")
-            # OvertChat Feri: only fetch the files now; the model is loaded on first use
-            # and unloaded after STT_IDLE_SECONDS, like Jan. Idle memory stays small.
-            self.stt_root = snapshot_download("mlx-community/parakeet-tdt-0.6b-v3", revision=PARAKEET_REVISION,
-                                              allow_patterns=["config.json", "model.safetensors"])
+            resources = os.environ.get("OVERTCHAT_COREML_RESOURCES")
+            if not resources:
+                raise RuntimeError("Start the speech service from the OvertChat Feri Mac app")
+            self.stt_root = Path(resources) / "parakeet"
+            self.stt_binary = self.stt_root / "OvertChatParakeet"
+            self.stt_model = self.stt_root / "parakeet-tdt-0.6b-v3-coreml"
+            if not os.access(self.stt_binary, os.X_OK) or not self.stt_model.is_dir():
+                raise RuntimeError("The bundled Parakeet executable or model is missing")
 
-    def load_stt(self):
-        if self.stt is None:
-            from parakeet_mlx import from_pretrained
-            self.stt = from_pretrained(self.stt_root)
-        self.stt_used = time.monotonic()
+    def close(self):
+        process, self.stt = self.stt, None
+        if process is not None:
+            process.kill()
+            process.communicate()
 
     def unload_idle(self):
-        """Frees the speech model and MLX's GPU cache after a quiet spell."""
-        if self.stt is not None and time.monotonic() - self.stt_used > STT_IDLE_SECONDS:
-            import gc
-            import mlx.core as mx
-            self.stt = None
-            gc.collect()
-            mx.clear_cache()
+        if self.stt is not None and time.monotonic() - self.stt_used >= STT_IDLE_SECONDS:
+            self.close()
 
     def speech(self, text: str, voice: str, speed: float):
         """Speak sentence by sentence so playback starts before the whole answer is ready."""
@@ -212,18 +205,34 @@ class Models:
                 output.setsampwidth(2)
                 output.setframerate(16000)
                 output.writeframes((np.clip(waveform, -1, 1) * 32767).astype("<i2").tobytes())
-            def check_cancelled(*_):
+            try:
                 if stopped is not None and stopped.is_set():
                     raise InterruptedError("Transcription cancelled")
-            check_cancelled()
-            self.load_stt()
-            try:
-                return self.stt.transcribe(str(path), chunk_duration=120,
-                                           overlap_duration=15, chunk_callback=check_cancelled).text.strip()
+                if self.stt is None or self.stt.poll() is not None:
+                    self.close()
+                    self.stt = subprocess.Popen(
+                        [str(self.stt_binary), str(self.stt_model)],
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    )
+                process = self.stt
+                process.stdin.write(json.dumps({"audioPath": str(path)}).encode() + b"\n")
+                process.stdin.flush()
+                deadline = time.monotonic() + 180
+                while True:
+                    if stopped is not None and stopped.is_set():
+                        raise InterruptedError("Transcription cancelled")
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("Parakeet transcription timed out")
+                    if select.select([process.stdout], [], [], 0.1)[0]:
+                        response = json.loads(process.stdout.readline())
+                        if "error" in response:
+                            raise RuntimeError(response["error"])
+                        return response["text"].strip()
+            except Exception:
+                self.close()
+                raise
             finally:
-                import mlx.core as mx
                 self.stt_used = time.monotonic()
-                mx.clear_cache()
 
 
 class Worker:
@@ -265,19 +274,12 @@ def create_app(config: dict, model_factory=Models) -> FastAPI:
     async def lifespan(app):
         nonlocal ready
         try:
-            # Parakeet's library invokes ffmpeg by name. Use our packaged executable.
-            binary_dir = Path(config["cache_directory"]) / "bin"
-            binary_dir.mkdir(parents=True, exist_ok=True)
-            executable = binary_dir / "ffmpeg"
-            executable.unlink(missing_ok=True)
-            executable.symlink_to(ffmpeg())
-            os.environ["PATH"] = str(binary_dir) + os.pathsep + os.environ.get("PATH", "")
             worker.models = await asyncio.get_running_loop().run_in_executor(worker.executor, model_factory, enabled)
             ready = True
 
             async def unload_loop():
                 while True:
-                    await asyncio.sleep(30)
+                    await asyncio.sleep(5)
                     if worker.pending == 0 and hasattr(worker.models, "unload_idle"):
                         await asyncio.get_running_loop().run_in_executor(worker.executor, worker.models.unload_idle)
 
@@ -287,6 +289,8 @@ def create_app(config: dict, model_factory=Models) -> FastAPI:
         finally:
             ready = False
             await asyncio.to_thread(worker.executor.shutdown, wait=True, cancel_futures=True)
+            if hasattr(worker.models, "close"):
+                worker.models.close()
 
     app = FastAPI(title="OvertChat Apple Speech", lifespan=lifespan, docs_url=None, redoc_url=None)
 

@@ -48,12 +48,26 @@ export function startSpeechService(): void {
       const config = JSON.parse(execFileSync("/usr/bin/plutil", [
         "-convert", "json", "-o", "-", path.join(agents, name),
       ], { encoding: "utf8", timeout: 5000 })) as ServiceConfig;
+      const resources = path.join(process.resourcesPath, "overtchat-speech");
+      const bundledServer = path.join(resources, "server.py");
+      const args = [...config.ProgramArguments];
+      const useBundledSpeech = name.startsWith("com.overtchat.speech.") && existsSync(bundledServer);
+      if (useBundledSpeech) {
+        const serverIndex = args.findIndex((argument) => path.basename(argument) === "server.py");
+        if (serverIndex < 1) throw new Error("Missing speech server in LaunchAgent");
+        args[serverIndex] = bundledServer;
+      }
+
       unloadLegacyJob(label);
       const log = openSync(config.StandardOutPath, "a");
       try {
-        const child = spawn("/bin/sh", ["-c", runUntilPipeCloses, label, ...config.ProgramArguments], {
+        const child = spawn("/bin/sh", ["-c", runUntilPipeCloses, label, ...args], {
           cwd: config.WorkingDirectory,
-          env: { ...process.env, ...config.EnvironmentVariables },
+          env: {
+            ...process.env,
+            ...config.EnvironmentVariables,
+            ...(useBundledSpeech ? { OVERTCHAT_COREML_RESOURCES: resources } : {}),
+          },
           stdio: ["pipe", log, log],
         });
         services.set(label, child);
