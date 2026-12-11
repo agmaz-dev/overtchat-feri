@@ -633,6 +633,24 @@ export async function runChat(
     getServerCapability("search").provider !== "disabled";
   const webToolsEnabled =
     toolCallingEnabled && webSearchEnabled && webSearchAvailable;
+  const mcpServers = toolCallingEnabled
+    ? await listEffectiveMcpServers(userId, principal.role ?? undefined)
+    : [];
+  const mcpBinding =
+    mcpServers.length > 0
+      ? await acquireMcpBinding({ userId, chatId }, mcpServers)
+      : null;
+  const mcpTools = mcpBinding?.tools ?? {};
+  const hasSideBrowserTools = Object.keys(mcpTools).some(
+    (name) => name.endsWith("seite_oeffnen") || name.endsWith("html_zeigen"),
+  );
+  const hasDesktopSideBrowser =
+    process.env.OVERTCHAT_DESKTOP_LOCAL === "1" || hasSideBrowserTools;
+  const sideBrowserPrompt = hasDesktopSideBrowser
+    ? hasSideBrowserTools
+      ? "Du läufst in OvertChat Desktop mit einem Webbrowser-Panel auf der rechten Seite neben dem Chat. Wenn der Nutzer eine Webseite, ein Dashboard, ein Spiel oder eine HTML-Vorschau sehen möchte, liefere den vollständigen Code immer direkt in einem normalen ```html-Codeblock (nutze dafür NIEMALS das Werkzeug present_openui, da present_openui kein rohes HTML akzeptiert) – OvertChat öffnet den ```html-Codeblock automatisch rechts im Webbrowser-Panel als Live-Vorschau und der Nutzer kann den Code im Chat kopieren oder herunterladen. Für bestehende Webseiten/URLs oder Klicks kannst du zusätzlich seite_oeffnen oder html_zeigen nutzen. Behaupte niemals, dass du keinen Webbrowser oder keine grafische Oberfläche hast."
+      : "Du läufst in OvertChat Desktop mit einem Webbrowser-Panel auf der rechten Seite neben dem Chat. Immer wenn du vollständigen HTML-Code für eine Webseite, ein Dashboard oder eine App in einem normalen ```html-Codeblock ausgibst (nutze dafür NIEMALS das Werkzeug present_openui, da present_openui kein rohes HTML akzeptiert), öffnet OvertChat ihn automatisch rechts im Webbrowser-Panel als Live-Vorschau, und der Nutzer kann den Code zusätzlich im Chat kopieren oder herunterladen. Behaupte niemals, dass du keinen Webbrowser oder keine grafische Oberfläche hast – liefere einfach direkt den vollständigen ```html-Codeblock."
+    : null;
   const systemParts = [
     modelConfig.systemPrompt,
     activePersonalization
@@ -646,6 +664,7 @@ export async function runChat(
     documentsEnabled ? DOCUMENT_TOOL_PROMPT : null,
     sandboxInfo ? codeExecutionPrompt(sandboxInfo) : null,
     imageToolsEnabled ? IMAGE_TOOL_PROMPT : null,
+    sideBrowserPrompt,
     imageGeneration
       ? "The user selected Create image for this turn. Treat their message as an image generation or editing request. Research with available tools or ask a clarifying question first when needed, then use the image tools when ready."
       : null,
@@ -663,14 +682,6 @@ export async function runChat(
         )
       : { role: "system" as const, content: system }
     : undefined;
-  const mcpServers = toolCallingEnabled
-    ? await listEffectiveMcpServers(userId, principal.role ?? undefined)
-    : [];
-  const mcpBinding =
-    mcpServers.length > 0
-      ? await acquireMcpBinding({ userId, chatId }, mcpServers)
-      : null;
-  const mcpTools = mcpBinding?.tools ?? {};
 
   const last = messages[messages.length - 1];
   const streamId = crypto.randomUUID();

@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Code, Copy, Download, Expand, Loader2, Play, X } from "lucide-react";
 import { writeText } from "clipboard-polyfill";
 import { CodeBlock, type CustomRendererProps } from "streamdown";
+import { desktopBridge } from "@/lib/desktop";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import {
@@ -38,6 +39,8 @@ export function CodePreviewBlock({
   const [document, setDocument] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const wasIncompleteRef = useRef(Boolean(isIncomplete));
+  const lastSentCodeRef = useRef<string | null>(null);
   // Keep the last good image while the next chunk is parsed and decoded.
   const readyImage =
     image && code.startsWith(image.source.trimEnd()) ? image : null;
@@ -48,7 +51,19 @@ export function CodePreviewBlock({
         ? failure.error.message
         : t(`chat.codePreview.${failure.error.kind}`)
       : null;
+  const sidePreview = isSvg ? undefined : desktopBridge()?.previewHtmlInBrowser;
   const canPreview = !error && (isSvg ? !!readyImage : !isIncomplete);
+
+  useEffect(() => {
+    if (!sidePreview || isSvg || tooLarge) return;
+    if (isIncomplete) {
+      wasIncompleteRef.current = true;
+      return;
+    }
+    if (!wasIncompleteRef.current || code === lastSentCodeRef.current) return;
+    lastSentCodeRef.current = code;
+    void sidePreview(code).catch(() => undefined);
+  }, [code, isIncomplete, isSvg, sidePreview, tooLarge]);
 
   useEffect(
     () => () => {
@@ -116,6 +131,10 @@ export function CodePreviewBlock({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  const showCodeBody =
+    (!isSvg && !sidePreview) || showSource || (isSvg && !readyImage) || Boolean(error);
+  const showSvgBody = isSvg && Boolean(readyImage) && !error && !showSource;
+
   return (
     <Dialog.Root
       open={fullscreen}
@@ -128,16 +147,18 @@ export function CodePreviewBlock({
         className="my-4 w-full min-w-0 overflow-hidden rounded-xl border text-foreground"
         data-code-preview={language}
       >
-        <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-2 py-1.5">
+        <div
+          className={`flex items-center justify-between gap-2 bg-muted/30 px-2 py-1.5${showCodeBody || showSvgBody || error ? " border-b" : ""}`}
+        >
           <span className="pl-1 text-xs text-muted-foreground">{label}</span>
           <div className="flex items-center gap-0.5">
-            {isSvg && (isIncomplete || !readyImage) && !error && (
+            {(isSvg ? isIncomplete || !readyImage : Boolean(sidePreview && isIncomplete)) && !error && (
               <Loader2
                 className="mr-2 size-3.5 animate-spin motion-reduce:animate-none"
                 aria-label={t("chat.codePreview.renderingSvg")}
               />
             )}
-            {isSvg && (
+            {(isSvg || sidePreview) && (
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -171,7 +192,17 @@ export function CodePreviewBlock({
             >
               <Download />
             </Button>
-            <Dialog.Trigger
+            {sidePreview ? (
+              <Button variant="ghost" size="sm" disabled={!canPreview} onClick={() => {
+                void sidePreview(code).catch(() => {
+                  setDocument(htmlPreviewDocument(code));
+                  setFullscreen(true);
+                });
+              }}>
+                <Play />
+                {t("chat.codePreview.preview")}
+              </Button>
+            ) : <Dialog.Trigger
               render={
                 <Button
                   ref={triggerRef}
@@ -194,7 +225,7 @@ export function CodePreviewBlock({
                   {t("chat.codePreview.preview")}
                 </>
               )}
-            </Dialog.Trigger>
+            </Dialog.Trigger>}
           </div>
         </div>
         {error && (
@@ -202,7 +233,7 @@ export function CodePreviewBlock({
             {error}
           </p>
         )}
-        {(!isSvg || showSource || !readyImage || error) && (
+        {showCodeBody && (
           <div className="max-h-96 overflow-auto [&_[data-streamdown=code-block-header]]:hidden">
             <CodeBlock
               code={code}

@@ -12,7 +12,9 @@ import { discoverLocalServers } from "./local-discovery";
 import { installMenu } from "./menu";
 import {
   clearServer,
+  getBrowserHome,
   getLastAddress,
+  setBrowserHome,
   getServerOrigin,
   setColorScheme,
   setServer,
@@ -21,7 +23,7 @@ import { exchangeSignInCode } from "./auth";
 import { applyBadge } from "./badge";
 import { signInWithBrowser } from "./browser-sign-in";
 import { applyColorScheme, getMainWindow, getShellWindowState, isAppSender, restartUi, revealWindow } from "./window";
-import { showInSideBrowser, toggleSideBrowser } from "./side-browser";
+import { showHtmlInSideBrowser, showInSideBrowser, toggleSideBrowser } from "./side-browser";
 import { setTunnel, tunnelState } from "./tunnel";
 import { hasLocalBackend } from "./local-backend";
 import { checkDesktopUpdates, desktopUpdates, downloadDesktopUpdate, installDesktopUpdate, setUpdateOrigin } from "./updates";
@@ -146,9 +148,15 @@ export function registerIpc(): void {
     applyBadge(badge);
   });
   handle(IPC.revealWindow, revealWindow);
+  handle(IPC.browserHome, (url?: unknown) => url === undefined ? getBrowserHome() : setBrowserHome(url));
   handle(IPC.toggleBrowser, () => {
     const win = getMainWindow();
     if (win) toggleSideBrowser(win);
+  });
+  handle(IPC.previewHtmlInBrowser, async (source: unknown) => {
+    const win = getMainWindow();
+    if (!win) throw new Error("No active window");
+    await showHtmlInSideBrowser(win, source);
   });
   handle(IPC.openInBrowser, (url: unknown) => {
     const win = getMainWindow();

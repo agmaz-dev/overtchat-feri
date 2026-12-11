@@ -107,7 +107,9 @@ export function AccountMenu() {
             />
           }
         >
-          {isPending || !session ? (
+          {localMode ? (
+            <img src="/faki-logo.png" alt="" className="size-14 shrink-0 rounded-md" />
+          ) : isPending || !session ? (
             <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
               <User className="size-3.5" />
             </span>
@@ -120,7 +122,10 @@ export function AccountMenu() {
             />
           )}
           <span className="min-w-0 flex-1 text-left">
-            {isPending || !session ? (
+            {localMode ? (
+              // eslint-disable-next-line i18next/no-literal-string -- product name
+              <span className="block truncate text-sm font-medium">FA KI</span>
+            ) : isPending || !session ? (
               <span className="block truncate text-sm font-medium text-muted-foreground">
                 {t("common.states.loading")}
               </span>
@@ -149,40 +154,44 @@ export function AccountMenu() {
               motionClasses.popup,
             )}
           >
-            <div className="flex min-w-0 items-center gap-2 px-2 py-2">
-              {isPending || !session ? (
-                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                  <User className="size-3.5" />
-                </span>
-              ) : (
-                <ProfileAvatar
-                  id={session.user.id}
-                  name={session.user.name}
-                  image={session.user.image ?? null}
-                  size="sm"
-                />
-              )}
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-sm font-medium leading-tight">
-                  {session?.user.name ?? t("common.states.loading")}
-                </span>
-                {session && (
-                  <span className="truncate text-xs leading-tight text-muted-foreground">
-                    {session.user.email}
+            {!localMode && (
+              <>
+                <div className="flex min-w-0 items-center gap-2 px-2 py-2">
+                  {isPending || !session ? (
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                      <User className="size-3.5" />
+                    </span>
+                  ) : (
+                    <ProfileAvatar
+                      id={session.user.id}
+                      name={session.user.name}
+                      image={session.user.image ?? null}
+                      size="sm"
+                    />
+                  )}
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-sm font-medium leading-tight">
+                      {session?.user.name ?? t("common.states.loading")}
+                    </span>
+                    {session && (
+                      <span className="truncate text-xs leading-tight text-muted-foreground">
+                        {session.user.email}
+                      </span>
+                    )}
                   </span>
-                )}
-              </span>
-            </div>
-            <Menu.Separator className="mx-1 my-1 h-px bg-border" />
-            <Menu.Item
-              render={
-                <Link to="/settings/profile" onClick={closeMobile} />
-              }
-              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 outline-none motion-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
-            >
-              <UserRound className="size-3.5 shrink-0 text-muted-foreground" />
-              <span>{t("app.accountMenu.profile")}</span>
-            </Menu.Item>
+                </div>
+                <Menu.Separator className="mx-1 my-1 h-px bg-border" />
+                <Menu.Item
+                  render={
+                    <Link to="/settings/profile" onClick={closeMobile} />
+                  }
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 outline-none motion-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+                >
+                  <UserRound className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span>{t("app.accountMenu.profile")}</span>
+                </Menu.Item>
+              </>
+            )}
             <Menu.Item
               render={
                 <Link to="/settings/general" onClick={closeMobile} />
@@ -214,39 +223,39 @@ export function AccountMenu() {
                 <span>{t("app.accountMenu.administration")}</span>
               </Menu.Item>
             )}
-            <Menu.Separator className="mx-1 my-1 h-px bg-border" />
-            <Menu.Item
-              render={
-                <a
-                  href="https://overtchat.com/releases/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={closeMobile}
-                />
-              }
-              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 outline-none motion-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
-            >
-              <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="flex-1">{t("app.accountMenu.releaseNotes")}</span>
-              <ExternalLink className="size-3 shrink-0 text-muted-foreground" />
-            </Menu.Item>
-            <Menu.Item
-              render={
-                <a
-                  href="https://overtchat.com/privacy/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={closeMobile}
-                />
-              }
-              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 outline-none motion-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
-            >
-              <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="flex-1">{t("app.accountMenu.privacy")}</span>
-              <ExternalLink className="size-3 shrink-0 text-muted-foreground" />
-            </Menu.Item>
             {!localMode && (
               <>
+                <Menu.Separator className="mx-1 my-1 h-px bg-border" />
+                <Menu.Item
+                  render={
+                    <a
+                      href="https://overtchat.com/releases/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={closeMobile}
+                    />
+                  }
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 outline-none motion-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+                >
+                  <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="flex-1">{t("app.accountMenu.releaseNotes")}</span>
+                  <ExternalLink className="size-3 shrink-0 text-muted-foreground" />
+                </Menu.Item>
+                <Menu.Item
+                  render={
+                    <a
+                      href="https://overtchat.com/privacy/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={closeMobile}
+                    />
+                  }
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 outline-none motion-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+                >
+                  <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="flex-1">{t("app.accountMenu.privacy")}</span>
+                  <ExternalLink className="size-3 shrink-0 text-muted-foreground" />
+                </Menu.Item>
                 <Menu.Separator className="mx-1 my-1 h-px bg-border" />
                 <Menu.Item
                   onClick={logOut}

@@ -3,7 +3,7 @@
 import { useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiUrl } from "@/lib/api-url";
-import { adminModelConfigsQuery } from "@/lib/queries/modelConfigs";
+import { modelConfigKeys } from "@/lib/queries/keys";
 
 /** OvertChat Feri: browser side of the local AI service on the Mac. */
 
@@ -37,6 +37,9 @@ export interface SystemInfo {
   memoryGb: number;
   aiMemoryGb: number;
   llamaCpp: boolean;
+  maxTokens?: number;
+  contextLength?: number;
+  temperature?: number | null;
 }
 
 export interface LocalModel {
@@ -46,24 +49,32 @@ export interface LocalModel {
   format: "mlx" | "gguf";
   sizeBytes: number;
   capabilities: string;
+  thinkingSwitch?: "template" | "vision" | null;
 }
 
 export interface Download {
   id: string;
   repo: string;
   name: string;
-  format: string;
-  status: "starting" | "downloading" | "done" | "error";
+  format: LocalModel["format"];
+  status: "starting" | "downloading" | "cancelling" | "interrupted" | "done" | "error";
+  capabilities: string;
+  quant: string;
   done: number;
   total: number;
   error: string | null;
   path: string;
 }
 
+export function isActiveDownload(download: Download): boolean {
+  return download.status === "starting" || download.status === "downloading" || download.status === "cancelling";
+}
+
 export interface TunedModel {
   name: string;
   base: string;
   baseName: string;
+  thinkingSwitch?: LocalModel["thinkingSwitch"];
   examples: number;
   strength: string;
   created: string;
@@ -82,17 +93,24 @@ export interface Upload {
 }
 
 export interface TrainingState {
-  status: "idle" | "running" | "paused" | "stopping" | "discarded" | "fusing" | "done" | "error" | "cancelled";
+  status: "idle" | "preparing" | "running" | "paused" | "stopping" | "discarded" | "fusing" | "done" | "error" | "cancelled";
   name?: string;
   base?: string;
   baseName?: string;
+  teacherName?: string | null;
   strength?: string;
   examples?: number;
+  teacherExamples?: number;
+  teacherTotal?: number;
   iters?: number;
   iter?: number;
+  tokPerSec?: number | null;
   etaSeconds?: number | null;
+  trainLoss?: number | null;
   valLosses?: [number, number][];
   bestVal?: number | null;
+  recentExamples?: string[];
+  recentLogs?: string[];
   message?: string | null;
   result?: { path: string; name: string } | null;
   uploads: Upload[];
@@ -116,21 +134,29 @@ export function useLocalSystem() {
   return useQuery({ queryKey: keys.system, queryFn: () => localAi<SystemInfo>("system"), retry: false, staleTime: 600_000 });
 }
 
-export function useLocalModels() {
+export function useLocalModels(enabled = true) {
   return useQuery({
     queryKey: keys.models,
+    enabled,
+    refetchOnWindowFocus: "always",
     queryFn: () => localAi<{ models: LocalModel[]; downloads: Download[] }>("models"),
     retry: false,
     refetchInterval: (query) =>
-      query.state.data?.downloads.some((d) => d.status === "starting" || d.status === "downloading") ? 1500 : false,
+      query.state.data?.downloads.some(isActiveDownload) ? 1500 : false,
   });
 }
 
-export function useTunedModels() {
-  return useQuery({ queryKey: keys.tuned, queryFn: () => localAi<{ models: TunedModel[] }>("tuned"), retry: false });
+export function useTunedModels(enabled = true) {
+  return useQuery({
+    queryKey: keys.tuned,
+    queryFn: () => localAi<{ models: TunedModel[] }>("tuned"),
+    enabled,
+    refetchOnWindowFocus: "always",
+    retry: false,
+  });
 }
 
-const ACTIVE = new Set(["running", "paused", "stopping", "fusing"]);
+const ACTIVE = new Set(["running", "paused", "stopping", "fusing", "preparing", "discarded"]);
 
 export function useTraining() {
   return useQuery({
@@ -145,12 +171,13 @@ export function isTrainingActive(state: TrainingState | undefined): boolean {
   return ACTIVE.has(state?.status ?? "");
 }
 
-export function useRegisteredModels() {
+export function useRegisteredModels(enabled = true) {
   return useQuery({
     queryKey: keys.registered,
+    enabled,
     queryFn: async () => {
       const response = await fetch(apiUrl("/api/feri/local-ai/register"));
-      if (!response.ok) return [] as RegisteredModel[];
+      if (!response.ok) throw new LocalAiError(response.statusText);
       return ((await response.json()) as { registered: RegisteredModel[] }).registered;
     },
   });
@@ -163,7 +190,7 @@ export function useLocalAiRefresh() {
       void client.invalidateQueries({ queryKey: keys[key] });
     }
     if (!which.length || which.includes("registered")) {
-      void client.invalidateQueries({ queryKey: adminModelConfigsQuery.queryKey });
+      void client.invalidateQueries({ queryKey: modelConfigKeys.all() });
     }
   }, [client]);
 }
@@ -178,11 +205,12 @@ export async function registerLocalModel(input: { path: string; label: string; v
 }
 
 export async function unregisterLocalModel(path: string) {
-  await fetch(apiUrl("/api/feri/local-ai/register"), {
+  const response = await fetch(apiUrl("/api/feri/local-ai/register"), {
     method: "DELETE",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path }),
   });
+  if (!response.ok) throw new LocalAiError(response.statusText);
 }
 
 export function formatGb(bytes: number): string {
@@ -220,9 +248,11 @@ export function fitsMemory(gb: number, aiMemoryGb: number | undefined): boolean 
   return aiMemoryGb ? gb <= aiMemoryGb * 0.85 : true;
 }
 
-/** Best models for this machine: the three largest that still fit. */
+/** List models that fit first, followed by larger models with their memory warning. */
 export function recommended(aiMemoryGb: number | undefined): CatalogModel[] {
-  return CATALOG.filter((m) => fitsMemory(m.gb, aiMemoryGb)).slice(-3).reverse();
+  const fitting = CATALOG.filter((model) => fitsMemory(model.gb, aiMemoryGb));
+  const larger = CATALOG.filter((model) => !fitsMemory(model.gb, aiMemoryGb));
+  return [...fitting.reverse(), ...larger].slice(0, 10);
 }
 
 /** Rough size of a model from its name, e.g. "Qwen3-30B-A3B-4bit" → 17 GB. */

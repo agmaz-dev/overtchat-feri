@@ -32,7 +32,7 @@ import {
   type ChatRequestAction,
 } from "@overtchat/shared";
 import { useSelectedModel } from "@/lib/model-config/client";
-import { useModelConfigs } from "@/lib/queries/modelConfigs";
+import { useChatModelConfigs } from "@/lib/feri/useChatModelConfigs";
 import { useOptionalProject } from "@/lib/queries/projects";
 import { ProjectSaveProvider } from "@/components/projects/ProjectSaveContext";
 import { useProjectFiles } from "@/lib/queries/project-files";
@@ -115,6 +115,7 @@ import { FilePanel } from "./FilePanel";
 import { FilePanelProvider } from "./FilePanelContext";
 import { CHAT_CONNECTORS } from "./chat-connectors";
 import { Composer, type ComposerHandle } from "./Composer";
+import { useLiveMatrixVoice } from "@/components/feri/LiveMatrixVoice";
 import { MessageList } from "./MessageList";
 import { MiniSpeechPlayer } from "./MiniSpeechPlayer";
 import {
@@ -183,7 +184,7 @@ export function ChatArea({
   const { data: project } = useOptionalProject(projectId);
   const { data: projectFiles } = useProjectFiles(project?.id);
 
-  const { data: modelsData, isError: modelsError } = useModelConfigs();
+  const { data: modelsData, isError: modelsError } = useChatModelConfigs();
   const models = modelsError ? [] : (modelsData ?? null);
   const [selectedId, setSelectedId] = useSelectedModel(
     models,
@@ -849,6 +850,26 @@ export function ChatArea({
     handleSelectModelAfterVoice(modelId);
   }
 
+  const modelUnload = useRef(Promise.resolve());
+  const lastKeptModel = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isAdmin || !selectedModel) return;
+    const keep = selectedModel.model;
+    if (lastKeptModel.current === keep) return;
+    lastKeptModel.current = keep;
+    modelUnload.current = modelUnload.current
+      .then(async () => {
+        await fetch(apiUrl("/api/feri/local-ai/models/unload-others"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ keep }),
+          signal: AbortSignal.timeout(8000),
+        });
+      })
+      .catch(() => undefined);
+  }, [isAdmin, selectedModel]);
+
   function handleSelectModelAfterVoice(modelId: string) {
     setSearchRequested(false);
     setOpenuiRequested(false);
@@ -930,6 +951,22 @@ export function ChatArea({
       break;
     }
   }
+
+  const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+  const lastAssistantText = lastAssistant
+    ? lastAssistant.parts
+        .filter((p): p is { type: "text"; text: string } => p.type === "text")
+        .map((p) => p.text)
+        .join("\n")
+    : "";
+  const liveMatrixVoice = useLiveMatrixVoice({
+    onSend: (text) => {
+      handleSubmit(text, []);
+    },
+    busy: streaming,
+    latestReplyId: lastAssistant?.id ?? null,
+    latestReplyText: lastAssistantText,
+  });
 
   const composer = (
     <Composer
@@ -1035,6 +1072,7 @@ export function ChatArea({
       onStartVoice={() => setVoiceActive(true)}
       onEndVoice={() => void endVoice()}
       onBeforeDictate={() => speech.stop()}
+      liveMatrixVoice={liveMatrixVoice}
       isAdmin={isAdmin}
       draftUserId={session?.user.id}
       draftScope={composerDraftScope}

@@ -1,4 +1,12 @@
 export const services = {
+  browserHome: {
+    title: "Side browser",
+    label: "Start page",
+    description: "The browser button opens this address. Leave it empty to use Google.",
+    saved: "Start page saved.",
+    invalid: "Enter a valid web address.",
+    error: "Could not load or save the start page.",
+  },
   page: {
     title: "Services",
     description:

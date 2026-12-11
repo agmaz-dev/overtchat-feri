@@ -17,6 +17,8 @@ import { SignInRequestPrompt } from "@/components/auth/SignInRequestPrompt";
 import { DesktopServer } from "@/components/auth/DesktopServer";
 import { ScheduledTaskActivity } from "@/components/scheduled/ScheduledTaskActivity";
 import { Sidebar } from "@/components/Sidebar";
+import { desktopBridge } from "@/lib/desktop";
+import { LocalModelRegistration } from "@/lib/feri/LocalModelRegistration";
 import { activeChatIdsQuery, chatListQuery } from "@/lib/queries/chats";
 import { projectListQuery } from "@/lib/queries/projects";
 import { agentConnectionListQuery } from "@/lib/queries/agentConnections";
@@ -82,6 +84,7 @@ function AppLayout() {
       <TwoFactorPrompt key={session.user.id} />
       <SignInRequestPrompt key={`sign-in-${session.user.id}`} />
       <ScheduledTaskActivity />
+      {isAdmin && desktopBridge()?.localMode && <LocalModelRegistration />}
       {isAdmin && <AgentLiveState />}
       {isAdmin && <AgentSessionRenameHost />}
     </AppShell>

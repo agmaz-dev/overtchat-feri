@@ -67,6 +67,13 @@ import {
 } from "@/lib/chat/slash-commands";
 import type { PublicModelConfig } from "@/lib/model-config/schema";
 import { DictateButton, DictateError } from "./DictateButton";
+import {
+  LiveMatrixInlineAvatar,
+  LiveMatrixTopGlow,
+  LiveMatrixVoiceButton,
+  LiveMatrixVoiceHeader,
+  type LiveMatrixVoiceHandle,
+} from "@/components/feri/LiveMatrixVoice";
 import { ImageOptions } from "./ImageOptions";
 import { CategoryIcon } from "./attachment-icons";
 import {
@@ -154,6 +161,7 @@ interface ComposerProps {
   onEndVoice: () => void;
   /** Stops text-to-speech before dictation so playback is not transcribed. */
   onBeforeDictate?: () => void;
+  liveMatrixVoice?: LiveMatrixVoiceHandle;
   isAdmin: boolean;
   draftUserId?: string;
   draftScope: string | null;
@@ -195,6 +203,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   onStartVoice,
   onEndVoice,
   onBeforeDictate,
+  liveMatrixVoice,
   isAdmin,
   draftUserId,
   draftScope,
@@ -722,11 +731,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         )}
         <div
           className={cn(
-            "flex flex-col gap-2 rounded-3xl border bg-background px-3.5 pt-3.5 pb-2.5 shadow-sm motion-colors focus-within:border-ring focus-within:ring-1 focus-within:ring-ring",
+            "relative overflow-hidden flex flex-col gap-2 rounded-3xl border bg-background px-3.5 pt-3.5 pb-2.5 shadow-sm motion-colors focus-within:border-ring focus-within:ring-1 focus-within:ring-ring",
             dropActive && "border-ring bg-accent/20 ring-2 ring-ring/30",
           )}
         >
-          {imageOptions && onImageOptions && <ImageOptions value={imageOptions} model={imageModel} supportsQuality={imageSupportsQuality} configuredSize={imageConfiguredSize} onChange={onImageOptions} onClose={() => onImageOptions(undefined)} />}
+          <LiveMatrixTopGlow voice={liveMatrixVoice} />
+          <div className={cn("flex min-w-0", liveMatrixVoice?.active ? "items-stretch gap-3" : "flex-col")}>
+            <LiveMatrixInlineAvatar voice={liveMatrixVoice} />
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              {liveMatrixVoice && <LiveMatrixVoiceHeader voice={liveMatrixVoice} />}
+              {imageOptions && onImageOptions && <ImageOptions value={imageOptions} model={imageModel} supportsQuality={imageSupportsQuality} configuredSize={imageConfiguredSize} onChange={onImageOptions} onClose={() => onImageOptions(undefined)} />}
           {quotes.length > 0 && (
             <ul
               aria-label={t("chat.composer.quotedText")}
@@ -1004,9 +1018,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <div className="flex shrink-0 items-center gap-1">
               <DictateButton
                 dictation={dictation}
-                disabled={voiceActive}
+                disabled={voiceActive || liveMatrixVoice?.active}
                 onBeforeStart={onBeforeDictate}
               />
+              {liveMatrixVoice && (
+                <LiveMatrixVoiceButton
+                  voice={liveMatrixVoice}
+                  disabled={!configured || voiceActive}
+                />
+              )}
               {streaming && (
                 <Button
                   size="icon-sm"
@@ -1065,6 +1085,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   {uploading ? <Loader2 className={motionClasses.spinner} /> : <ArrowUp />}
                 </Button>
               )}
+            </div>
+          </div>
             </div>
           </div>
         </div>

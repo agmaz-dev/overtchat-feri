@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { desktopBridge } from "@/lib/desktop";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { VoiceCapability } from "@overtchat/shared";
@@ -493,9 +494,64 @@ function CapabilitySection({
   );
 }
 
+function BrowserHomeSection({ browserHome }: { browserHome: (url?: string) => Promise<string | null> }) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState("");
+  const [saved, setSaved] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void browserHome().then((url) => {
+      if (!active || url === null) return;
+      setDraft(url);
+      setSaved(url);
+    }).catch(() => {
+      if (active) toast.error({ title: t("services.browserHome.error") });
+    });
+    return () => { active = false; };
+  }, [browserHome, t]);
+
+  async function save() {
+    setSaving(true);
+    try {
+      const url = await browserHome(draft);
+      if (url === null) {
+        toast.error({ title: t("services.browserHome.invalid") });
+        return;
+      }
+      setDraft(url);
+      setSaved(url);
+      toast.success({ title: t("services.browserHome.saved") });
+    } catch {
+      toast.error({ title: t("services.browserHome.error") });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <SettingsSection title={t("services.browserHome.title")}>
+      <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <SettingsRow title={t("services.browserHome.label")}
+          description={t("services.browserHome.description")} htmlFor="browser-home">
+          <Input id="browser-home" value={draft} onChange={(event) => setDraft(event.target.value)}
+            inputMode="url" spellCheck={false} maxLength={2048} disabled={saved === null || saving} />
+        </SettingsRow>
+        <SettingsActions className="py-4">
+          <Button type="submit" size="sm" disabled={saved === null || saving || draft === saved}>
+            {saving ? t("common.states.saving") : t("common.actions.save")}
+          </Button>
+        </SettingsActions>
+      </form>
+    </SettingsSection>
+  );
+}
+
 export function ServicesPanel() {
   const { t } = useTranslation();
   const { data, isPending, error } = useServerCapabilities();
+  const desktop = desktopBridge();
   const capabilities = data?.capabilities ?? [];
   const configured = (id: string) => capabilities.some((c) => c.id === id && c.configured);
 
@@ -505,6 +561,7 @@ export function ServicesPanel() {
         title={t("services.page.title")}
         description={t("feri.speech.description")}
       />
+      {desktop?.localMode && desktop.browserHome && <BrowserHomeSection browserHome={desktop.browserHome} />}
       {isPending && (
         <SettingsNotice>{t("services.page.loading")}</SettingsNotice>
       )}

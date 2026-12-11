@@ -26,11 +26,14 @@ import shutil
 import signal
 import socket
 import subprocess
+import struct
 import sys
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -43,6 +46,7 @@ MODELS_DIR = BASE / "Modelle"
 TUNED_DIR = BASE / "Angepasst"
 STATE_DIR = HOME / ".local/share/overtchat/local-ai"
 JOBS_DIR = STATE_DIR / "training"
+SETTINGS_FILE = STATE_DIR / "settings.json"
 PY = sys.executable
 MLX_PORT = 5096
 LLAMA_PORT = 5097
@@ -93,6 +97,45 @@ def system_info() -> dict:
     return _system_cache
 
 
+def load_settings() -> dict:
+    defaults: dict = {"maxTokens": 8192, "contextLength": 0, "temperature": None}
+    try:
+        if SETTINGS_FILE.is_file():
+            raw = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                mt = int(raw.get("maxTokens", defaults["maxTokens"]))
+                cl = int(raw.get("contextLength", defaults["contextLength"]))
+                defaults["maxTokens"] = max(256, min(32768, mt))
+                defaults["contextLength"] = 0 if cl <= 0 else max(2048, min(65536, cl))
+                temp = raw.get("temperature")
+                if temp is not None:
+                    defaults["temperature"] = round(max(0.0, min(2.0, float(temp))), 2)
+    except Exception:
+        pass
+    return defaults
+
+
+def save_settings(patch: dict) -> dict:
+    cur = load_settings()
+    prev_ctx = cur["contextLength"]
+    if "maxTokens" in patch and patch["maxTokens"] is not None:
+        cur["maxTokens"] = max(256, min(32768, int(patch["maxTokens"])))
+    if "contextLength" in patch and patch["contextLength"] is not None:
+        cl = int(patch["contextLength"])
+        cur["contextLength"] = 0 if cl <= 0 else max(2048, min(65536, cl))
+    if "temperature" in patch:
+        temp = patch["temperature"]
+        cur["temperature"] = None if temp is None else round(max(0.0, min(2.0, float(temp))), 2)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps(cur, indent=2), encoding="utf-8")
+    if cur["contextLength"] != prev_ctx:
+        with runtime_lock:
+            rt = runtimes.get("llama")
+            if rt and not active_runtime_requests.get(rt["model"]):
+                stop_runtime("llama")
+    return cur
+
+
 def dir_size(path: Path) -> int:
     total = 0
     if path.is_file():
@@ -119,6 +162,95 @@ def read_meta(folder: Path) -> dict:
         return {}
 
 
+def gguf_chat_template(path: Path) -> str:
+    """Read the default template from GGUF v2/v3 metadata without loading weights."""
+    with path.open("rb") as file:
+        limit = min(path.stat().st_size, 64 * 1024 * 1024)
+
+        def read(size: int, skip: bool = False) -> bytes:
+            if file.tell() + size > limit:
+                raise ValueError("GGUF metadata exceeds inspection limit")
+            if skip:
+                file.seek(size, os.SEEK_CUR)
+                return b""
+            return file.read(size)
+
+        def number(fmt: str) -> int:
+            return struct.unpack("<" + fmt, read(struct.calcsize(fmt)))[0]
+
+        def string(skip: bool = False) -> bytes:
+            size = number("Q")
+            if not skip and size > 1024 * 1024:
+                raise ValueError("GGUF metadata string exceeds inspection limit")
+            return read(size, skip)
+
+        if read(4) != b"GGUF" or number("I") not in (2, 3):
+            return ""
+        number("Q")  # tensor count
+        count = number("Q")
+        if count > 10000:
+            return ""
+        lengths = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+        for _ in range(count):
+            key, kind = string(), number("I")
+            if key == b"tokenizer.chat_template" and kind == 8:
+                return string().decode("utf-8")
+            if kind == 8:
+                string(skip=True)
+            elif kind == 9:
+                item_kind, count = number("I"), number("Q")
+                if item_kind == 8 and count <= 2_000_000:
+                    for _ in range(count):
+                        string(skip=True)
+                else:
+                    read(lengths[item_kind] * count, skip=True)
+            else:
+                read(lengths[kind], skip=True)
+    return ""
+
+
+@lru_cache(maxsize=256)
+def template_has_thinking_switch(path: Path, version: int) -> bool:
+    from jinja2 import Environment, TemplateSyntaxError, nodes
+
+    try:
+        if path.suffix == ".gguf":
+            template = gguf_chat_template(path)
+        elif path.stat().st_size > 1024 * 1024:
+            return False
+        elif path.suffix == ".jinja":
+            template = path.read_text()
+        else:
+            template = json.loads(path.read_text()).get("chat_template", "")
+            if isinstance(template, list):
+                template = next((item.get("template") for item in template
+                                 if isinstance(item, dict) and item.get("name") == "default"), "")
+            elif isinstance(template, dict):
+                template = template.get("default", "")
+        if not isinstance(template, str) or "enable_thinking" not in template:
+            return False
+        syntax = Environment(extensions=["jinja2.ext.loopcontrols", "jinja2.ext.do"]).parse(template)
+        return any(node.name == "enable_thinking" and node.ctx == "load" for node in syntax.find_all(nodes.Name))
+    except (OSError, ValueError, AttributeError, KeyError, struct.error, TemplateSyntaxError):
+        return False
+
+
+def thinking_switch(model: Path) -> str | None:
+    if model.suffix == ".gguf":
+        template = model
+    else:
+        template = model / "chat_template.jinja"
+        if not template.is_file():
+            template = model / "tokenizer_config.json"
+    try:
+        supported = template_has_thinking_switch(template, template.stat().st_mtime_ns)
+    except OSError:
+        return None
+    if not supported:
+        return None
+    return "vision" if model.suffix != ".gguf" and is_vision_model(str(model)) else "template"
+
+
 def list_models() -> list[dict]:
     out = []
     for folder in sorted(MODELS_DIR.iterdir()) if MODELS_DIR.exists() else []:
@@ -137,6 +269,7 @@ def list_models() -> list[dict]:
             "format": fmt,
             "sizeBytes": dir_size(folder),
             "capabilities": meta.get("capabilities", ""),
+            "thinkingSwitch": thinking_switch(Path(path)),
         })
     return out
 
@@ -149,7 +282,8 @@ def list_tuned() -> list[dict]:
         info = read_meta(folder)
         if not info:
             continue
-        out.append({**info, "path": str(folder), "sizeBytes": dir_size(folder)})
+        out.append({**info, "path": str(folder), "sizeBytes": dir_size(folder),
+                    "thinkingSwitch": thinking_switch(folder)})
     out.sort(key=lambda x: x.get("created", ""), reverse=True)
     return out
 
@@ -157,72 +291,248 @@ def list_tuned() -> list[dict]:
 # --------------------------------------------------------------------------- Downloads
 
 downloads: dict[str, dict] = {}
+download_workers: dict[str, subprocess.Popen] = {}
 dl_lock = threading.Lock()
+ACTIVE_DOWNLOADS = {"starting", "downloading", "cancelling"}
+
+
+def download_worker():
+    # HTTP range downloads can resume the same partial file after a restart.
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+    from huggingface_hub import HfApi, snapshot_download
+
+    request = json.loads(sys.stdin.readline())
+    # If OvertChat stops the service, also stop downloading and keep the partial files.
+    def stop_on_disconnect():
+        while os.read(sys.stdin.fileno(), 4096):
+            pass
+        os._exit(1)
+
+    threading.Thread(target=stop_on_disconnect, daemon=True).start()
+    repo, fmt, quant = (request[key] for key in ("repo", "format", "quant"))
+    target = MODELS_DIR / safe_name(repo)
+    hf_token = request["token"] or os.environ.get("HF_TOKEN") or None
+    try:
+        info = HfApi(token=hf_token).model_info(repo, files_metadata=True)
+        files = list(info.siblings or [])
+        patterns = None
+        if fmt == "gguf":
+            ggufs = [file for file in files if file.rfilename.endswith(".gguf")]
+            chosen = next((file for file in ggufs if quant.lower() in file.rfilename.lower()), None)
+            chosen = chosen or (ggufs[0] if ggufs else None)
+            if chosen is None:
+                raise RuntimeError("Keine GGUF-Datei im Modell gefunden.")
+            files = [chosen]
+            patterns = [chosen.rfilename]
+        else:
+            if not any(file.rfilename.endswith(".safetensors") for file in files):
+                raise RuntimeError("Keine MLX-Gewichte im Modell gefunden.")
+            files = [file for file in files if not file.rfilename.endswith(".gguf")]
+            patterns = [file.rfilename for file in files]
+
+        meta = {key: request[key] for key in ("repo", "name", "format", "capabilities", "quant")}
+        meta["total"] = sum(file.size or 0 for file in files)
+        target.mkdir(parents=True, exist_ok=True)
+        temporary_meta = target / ".feri-model.json.pending"
+        temporary_meta.write_text(json.dumps({**meta, "downloading": True}))
+        temporary_meta.replace(target / "feri-model.json")
+        snapshot_download(repo, local_dir=str(target), allow_patterns=patterns, token=hf_token)
+        temporary_meta = target / ".feri-model.json.complete"
+        temporary_meta.write_text(json.dumps(meta))
+        temporary_meta.replace(target / "feri-model.json")
+    except Exception as error:  # noqa: BLE001
+        kind = type(error).__name__
+        if kind == "GatedRepoError":
+            message = "Das Modell ist freigabepflichtig. Akzeptiere die Bedingungen auf Hugging Face."
+        elif kind in ("RepositoryNotFoundError", "HfHubHTTPError") and "401" in str(error):
+            message = "Hugging Face verlangt eine Anmeldung. Hinterlege den Token unter Werkzeuge."
+        else:
+            message = str(error)[:400]
+        print(json.dumps({"error": message}), flush=True)
+        return 1
+    return 0
 
 
 def start_download(repo: str, fmt: str, name: str, capabilities: str, quant: str, token: str | None = None) -> dict:
-    job_id = uuid.uuid4().hex[:10]
+    if fmt not in ("mlx", "gguf") or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise ValueError("Ungültiges Modell oder Modellformat.")
     target = MODELS_DIR / safe_name(repo)
-    job = {"id": job_id, "repo": repo, "name": name, "format": fmt, "status": "starting",
-           "done": 0, "total": 0, "error": None, "path": str(target)}
     with dl_lock:
+        for existing in downloads.values():
+            if existing["path"] == str(target) and existing["status"] in ACTIVE_DOWNLOADS:
+                return dict(existing)
+        meta = read_meta(target)
+        if target.exists() and not meta.get("downloading"):
+            raise ValueError("Dieses Modell ist bereits geladen.")
+        if meta and meta.get("format") != fmt:
+            raise ValueError("Das vorhandene Teilmodell hat ein anderes Format.")
+        job_id = uuid.uuid4().hex[:10]
+        job = {"id": job_id, "repo": repo, "name": name, "format": fmt, "status": "starting",
+               "done": dir_size(target), "total": meta.get("total", 0), "error": None, "path": str(target),
+               "capabilities": capabilities, "quant": quant}
+        worker = subprocess.Popen([PY, __file__, "--download-worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  text=True)
+        request = {key: job[key] for key in ("repo", "name", "format", "capabilities", "quant")}
+        worker.stdin.write(json.dumps({**request, "token": token}) + "\n")
+        worker.stdin.flush()
+        for old_id in [key for key, old in downloads.items() if old["path"] == str(target)]:
+            del downloads[old_id]
         downloads[job_id] = job
+        download_workers[job_id] = worker
 
-    def run():
+    def track():
         try:
-            from huggingface_hub import HfApi, snapshot_download
-            hf_token = token or os.environ.get("HF_TOKEN") or None
-            api = HfApi(token=hf_token)
-            info = api.model_info(repo, files_metadata=True)
-            patterns = None
-            files = [s for s in (info.siblings or [])]
-            if fmt == "gguf":
-                ggufs = [s for s in files if s.rfilename.endswith(".gguf")]
-                chosen = [s for s in ggufs if quant.lower() in s.rfilename.lower()] or ggufs[:1]
-                if not chosen:
-                    raise RuntimeError("Keine GGUF-Datei im Modell gefunden.")
-                patterns = [chosen[0].rfilename]
-                files = chosen[:1]
-            job["total"] = sum((s.size or 0) for s in files)
-            target.mkdir(parents=True, exist_ok=True)
-            (target / "feri-model.json").write_text(json.dumps({
-                "repo": repo, "name": name, "format": fmt, "capabilities": capabilities, "downloading": True}))
-            job["status"] = "downloading"
-            stop = threading.Event()
+            while worker.poll() is None:
+                meta = read_meta(target)
+                done = dir_size(target)
+                with dl_lock:
+                    job["done"] = done
+                    job["total"] = meta.get("total", job["total"])
+                    if meta.get("downloading") and job["status"] == "starting":
+                        job["status"] = "downloading"
+                time.sleep(0.5)
+            output = worker.stdout.read()
+            meta = read_meta(target)
+            with dl_lock:
+                job["done"] = dir_size(target)
+                job["total"] = meta.get("total", job["total"])
+                if worker.returncode == 0 or (meta and not meta.get("downloading")):
+                    job["status"] = "done"
+                elif job["status"] == "cancelling":
+                    job["status"] = "interrupted"
+                else:
+                    job["status"] = "error"
+                    job["error"] = "Download unterbrochen."
+                    if output:
+                        try:
+                            job["error"] = json.loads(output).get("error") or job["error"]
+                        except ValueError:
+                            pass
+                download_workers.pop(job_id, None)
+        finally:
+            worker.stdin.close()
+            worker.stdout.close()
 
-            def watch():
-                while not stop.is_set():
-                    job["done"] = dir_size(target)
-                    time.sleep(1)
+    threading.Thread(target=track, daemon=True).start()
+    return dict(job)
 
-            threading.Thread(target=watch, daemon=True).start()
-            snapshot_download(repo, local_dir=str(target), allow_patterns=patterns, token=hf_token)
-            stop.set()
-            (target / "feri-model.json").write_text(json.dumps({
-                "repo": repo, "name": name, "format": fmt, "capabilities": capabilities}))
-            job["done"] = job["total"] or dir_size(target)
-            job["status"] = "done"
-            log("Download fertig", repo)
-        except Exception as e:  # noqa: BLE001
-            job["status"] = "error"
-            name_of_error = type(e).__name__
-            if name_of_error == "GatedRepoError":
-                job["error"] = ("Dieses Modell ist freigabepflichtig: Auf huggingface.co/" + repo +
-                                " anmelden, die Bedingungen akzeptieren und in Werkzeuge den Hugging-Face-Token eintragen.")
-            elif name_of_error in ("RepositoryNotFoundError", "HfHubHTTPError") and "401" in str(e):
-                job["error"] = "Hugging Face verlangt eine Anmeldung: In Werkzeuge den Hugging-Face-Token eintragen."
-            else:
-                job["error"] = str(e)[:400]
-            log("Download-Fehler", repo, name_of_error)
 
-    threading.Thread(target=run, daemon=True).start()
-    return job
+def cancel_download(job_id: str) -> dict:
+    with dl_lock:
+        job = downloads.get(job_id)
+        worker = download_workers.get(job_id)
+        if job is None:
+            raise ValueError("Download nicht gefunden.")
+        if worker and job["status"] in ("starting", "downloading"):
+            job["status"] = "cancelling"
+            worker.terminate()
+        return dict(job)
+
+
+def discard_download(job_id: str) -> dict:
+    removed = None
+    with dl_lock:
+        job = downloads.get(job_id)
+        if job is not None:
+            if job["status"] not in ("interrupted", "error"):
+                raise ValueError("Brich den laufenden Download zuerst ab.")
+            target = Path(job["path"])
+        else:
+            if not re.fullmatch(r"[a-zA-Z0-9._-]+", job_id) or job_id.startswith("."):
+                raise ValueError("Download nicht gefunden.")
+            target = MODELS_DIR / job_id
+        if target.parent != MODELS_DIR or target.is_symlink() or any(
+            Path(other["path"]) == target and other["status"] in ACTIVE_DOWNLOADS
+            for other in downloads.values()
+        ):
+            raise ValueError("Brich den laufenden Download zuerst ab.")
+        if target.exists():
+            if not read_meta(target).get("downloading"):
+                raise ValueError("Nur unvollständige Downloads können hier gelöscht werden.")
+            removed = MODELS_DIR / f".discarded-{uuid.uuid4().hex}"
+            target.replace(removed)
+        elif job is None:
+            raise ValueError("Download nicht gefunden.")
+        downloads.pop(job_id, None)
+    if removed:
+        try:
+            shutil.rmtree(removed)
+        except OSError:
+            with dl_lock:
+                if not target.exists():
+                    removed.replace(target)
+                    if job is not None:
+                        downloads[job_id] = job
+            raise
+    return {"ok": True}
+
+
+def list_downloads() -> list[dict]:
+    with dl_lock:
+        jobs = [dict(job) for job in downloads.values()]
+    known = {job["path"] for job in jobs}
+    for target in MODELS_DIR.iterdir():
+        if not target.is_dir() or str(target) in known:
+            continue
+        meta = read_meta(target)
+        if meta.get("downloading") and meta.get("repo"):
+            jobs.append({"id": target.name, "repo": meta["repo"], "name": meta.get("name") or meta["repo"],
+                         "format": meta.get("format"), "status": "interrupted", "done": dir_size(target),
+                         "total": meta.get("total", 0), "error": None, "path": str(target),
+                         "capabilities": meta.get("capabilities", ""), "quant": meta.get("quant", "Q4_K_M")})
+    return jobs
 
 
 # --------------------------------------------------------------------------- Laufzeiten (Chat)
 
 runtime_lock = threading.Lock()
 runtimes: dict[str, dict] = {}  # "mlx" | "llama" -> {proc, model}
+
+
+active_runtime_requests: dict[str, int] = {}
+pending_unloads: set[str] = set()
+
+
+def stop_runtime(kind: str) -> None:
+    proc = runtimes.pop(kind)["proc"]
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def unload_other_models(keep: str | None) -> None:
+    with runtime_lock:
+        pending_unloads.clear()
+        for kind, runtime in list(runtimes.items()):
+            model = runtime["model"]
+            if model == keep:
+                continue
+            if active_runtime_requests.get(model):
+                pending_unloads.add(model)
+            else:
+                stop_runtime(kind)
+
+
+@contextmanager
+def use_runtime(model: str):
+    with runtime_lock:
+        active_runtime_requests[model] = active_runtime_requests.get(model, 0) + 1
+    try:
+        yield ensure_runtime(model)
+    finally:
+        with runtime_lock:
+            active_runtime_requests[model] -= 1
+            if not active_runtime_requests[model]:
+                del active_runtime_requests[model]
+                if model in pending_unloads:
+                    pending_unloads.discard(model)
+                    for kind, runtime in list(runtimes.items()):
+                        if runtime["model"] == model:
+                            stop_runtime(kind)
 
 
 def port_open(port: int) -> bool:
@@ -249,6 +559,29 @@ def is_vision_model(model: str) -> bool:
     return "vision_config" in config
 
 
+def named_llama_server(executable: str) -> str:
+    """Keep the Homebrew runtime layout and give its process an OvertChat name."""
+    source = Path(executable).resolve()
+    libraries = source.parent.parent / "lib"
+    if sys.platform != "darwin" or not libraries.is_dir():
+        return executable
+
+    root = STATE_DIR / "llama-runtime" / source.parent.parent.name
+    binary = root / "bin" / "FA Ki Lama Server"
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    lib_link = root / "lib"
+    if not lib_link.is_symlink():
+        lib_link.symlink_to(libraries, target_is_directory=True)
+    if not binary.exists() or binary.stat().st_mtime_ns != source.stat().st_mtime_ns:
+        staged = binary.with_name(f".{uuid.uuid4().hex}")
+        try:
+            shutil.copy2(source, staged)
+            staged.replace(binary)
+        finally:
+            staged.unlink(missing_ok=True)
+    return str(binary)
+
+
 def ensure_runtime(model: str) -> tuple[int, str]:
     """Start the right server for the model path and return (port, model name for it)."""
     is_gguf = model.endswith(".gguf")
@@ -256,20 +589,26 @@ def ensure_runtime(model: str) -> tuple[int, str]:
     port = {"llama": LLAMA_PORT, "vlm": VLM_PORT, "mlx": MLX_PORT}[kind]
     with runtime_lock:
         rt = runtimes.get(kind)
-        if rt and rt["proc"].poll() is None and (kind == "mlx" or rt["model"] == model):
-            return port, model
         if rt and rt["proc"].poll() is None:
-            rt["proc"].terminate()
-            try:
-                rt["proc"].wait(10)
-            except subprocess.TimeoutExpired:
-                rt["proc"].kill()
+            if rt["model"] == model:
+                return port, model
+            if active_runtime_requests.get(rt["model"]):
+                raise RuntimeError("Das vorherige Modell antwortet noch. Bitte versuche es danach erneut.")
+            stop_runtime(kind)
         logf = open(STATE_DIR / f"{kind}.log", "ab")
         if kind == "llama":
             exe = shutil.which("llama-server")
             if not exe:
                 raise RuntimeError("Für GGUF-Modelle fehlt llama.cpp (brew install llama.cpp).")
-            cmd = [exe, "-m", model, "--host", "127.0.0.1", "--port", str(port), "--jinja", "-c", "32768", "-ngl", "999"]
+            ram_gb = system_info().get("memoryGb", 16)
+            cfg_ctx = load_settings().get("contextLength", 0)
+            if ram_gb <= 24:
+                ctx = str(cfg_ctx if cfg_ctx > 0 else 8192)
+                extra = ["-np", "1", "-b", "512", "-ub", "512", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0"]
+            else:
+                ctx = str(cfg_ctx if cfg_ctx > 0 else 32768)
+                extra = ["-np", "2"]
+            cmd = [named_llama_server(exe), "-m", model, "--host", "127.0.0.1", "--port", str(port), "--jinja", "-c", ctx, "-ngl", "999", *extra]
         elif kind == "vlm":
             # Image models: mlx-vlm understands pictures in chat messages.
             cmd = [PY, "-m", "mlx_vlm.server", "--host", "127.0.0.1", "--port", str(port), "--model", model]
@@ -280,8 +619,8 @@ def ensure_runtime(model: str) -> tuple[int, str]:
         runtimes[kind] = {"proc": proc, "model": model}
     if not wait_port(port, 300):
         raise RuntimeError("Das Modell konnte nicht gestartet werden (siehe local-ai Protokoll).")
-    if kind == "vlm" and not wait_vlm_ready(port, 300):
-        raise RuntimeError("Das Bildmodell wird noch geladen, bitte gleich nochmal versuchen.")
+    if kind in ("vlm", "llama") and not wait_vlm_ready(port, 300):
+        raise RuntimeError("Das Modell wird noch geladen, bitte gleich nochmal versuchen.")
     return port, model
 
 
@@ -293,7 +632,7 @@ def wait_vlm_ready(port: int, seconds: float) -> bool:
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             conn.request("GET", "/health")
             data = json.loads(conn.getresponse().read() or b"{}")
-            if data.get("model_ready"):
+            if data.get("model_ready") or data.get("status") == "ok":
                 return True
         except Exception:
             pass
@@ -301,25 +640,33 @@ def wait_vlm_ready(port: int, seconds: float) -> bool:
     return False
 
 
-def chat_once(model: str, prompt: str, max_tokens: int = 400) -> str:
-    port, name = ensure_runtime(model)
-    body = json.dumps({"model": name, "messages": [{"role": "user", "content": prompt}],
-                       "max_tokens": max_tokens, "temperature": 0.3, "stream": False})
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=600)
-    conn.request("POST", "/v1/chat/completions", body, {"Content-Type": "application/json"})
-    data = json.loads(conn.getresponse().read() or b"{}")
+def chat_once(model: str, prompt: str, max_tokens: int = 400, *, strict: bool = False) -> str:
+    with use_runtime(model) as (port, name):
+        body = json.dumps({"model": name, "messages": [{"role": "user", "content": prompt}],
+                           "max_tokens": max_tokens, "temperature": 0.3, "stream": False})
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=600)
+        conn.request("POST", "/v1/chat/completions", body, {"Content-Type": "application/json"})
+        try:
+            response = conn.getresponse()
+            data = json.loads(response.read() or b"{}")
+            if strict and response.status >= 400:
+                raise RuntimeError(f"Lehrermodell: {json.dumps(data, ensure_ascii=False)[:300]}")
+        finally:
+            conn.close()
     try:
         return data["choices"][0]["message"]["content"].strip()
     except Exception:
+        if strict:
+            raise RuntimeError("Das Lehrermodell hat keinen Antworttext geliefert.")
         return json.dumps(data)[:400]
 
 
 # --------------------------------------------------------------------------- Feintuning
 
 STRENGTH = {
-    "l": {"epochs": 1, "layers": 8, "rank": 8, "lr": 1e-5},
-    "m": {"epochs": 3, "layers": 16, "rank": 8, "lr": 1e-5},
-    "s": {"epochs": 5, "layers": -1, "rank": 16, "lr": 2e-5},
+    "l": {"epochs": 1, "layers": 8, "rank": 8, "lr": 1e-5, "teacher_examples": 16},
+    "m": {"epochs": 3, "layers": 16, "rank": 8, "lr": 1e-5, "teacher_examples": 24},
+    "s": {"epochs": 5, "layers": -1, "rank": 16, "lr": 2e-5, "teacher_examples": 36},
 }
 
 
@@ -399,11 +746,9 @@ class Training:
     # ----- run
     def start(self, opts: dict) -> dict:
         with self.lock:
-            if self.state.get("status") in ("running", "paused", "fusing", "preparing"):
+            if self.state.get("status") in ("running", "paused", "fusing", "preparing", "stopping", "discarded"):
                 raise RuntimeError("Es läuft schon ein Training.")
             base = opts["base"]
-            name = opts["name"].strip() or "Angepasst"
-            strength = STRENGTH.get(opts.get("strength", "m"), STRENGTH["m"])
             chats: list[dict] = list(opts.get("chats") or [])
             texts: list[str] = []
             for uid in opts.get("uploads") or []:
@@ -411,51 +756,169 @@ class Training:
                 if up:
                     chats += up["chats"]
                     texts += up["texts"]
-            if chats and texts:
-                # mlx-lm needs one format per dataset: chat examples win, text becomes chat-like prose.
-                texts_as_chat = [{"messages": [{"role": "user", "content": "Erzähl mir davon."}, {"role": "assistant", "content": t}]} for t in texts]
-                examples = chats + texts_as_chat
-            elif chats:
-                examples = chats
-            else:
-                examples = [{"text": t} for t in texts]
-            if len(examples) < 4:
-                raise RuntimeError("Zu wenige Beispiele. Bitte mindestens 4 hinzufügen.")
-            job = JOBS_DIR / datetime.now().strftime("%Y%m%d-%H%M%S")
-            data = job / "data"
-            data.mkdir(parents=True)
-            random.shuffle(examples)
-            n_val = max(1, round(len(examples) * 0.1)) if opts.get("autoStop", True) else max(1, len(examples) // 20)
-            val, train = examples[:n_val], examples[n_val:]
-            for fname, rows in (("train.jsonl", train), ("valid.jsonl", val), ("test.jsonl", val)):
-                with open(data / fname, "w") as f:
-                    for r in rows:
-                        f.write(json.dumps(r, ensure_ascii=False) + "\n")
-            batch = 4 if len(train) >= 8 else 1
-            iters = max(20, math.ceil(len(train) * strength["epochs"] / batch))
-            every = max(10, iters // 20)
-            cfg = job / "lora.yaml"
-            cfg.write_text(
-                f"lora_parameters:\n  rank: {strength['rank']}\n  scale: 20.0\n  dropout: 0.0\n")
-            adapters = job / "adapters"
-            cmd = [PY, "-m", "mlx_lm", "lora", "--model", base, "--train", "--data", str(data),
-                   "--batch-size", str(batch), "--iters", str(iters), "--num-layers", str(strength["layers"]),
-                   "--learning-rate", str(strength["lr"]), "--steps-per-eval", str(every),
-                   "--save-every", str(every), "--val-batches", "-1", "--adapter-path", str(adapters),
-                   "-c", str(cfg), "--grad-checkpoint"]
+            teacher = opts.get("teacher")
+            if not teacher:
+                return self._start_lora(opts, chats, texts)
+            topic = str(opts.get("topic") or "").strip()
+            if not topic or len(topic) > 2000:
+                raise RuntimeError("Bitte ein Thema mit höchstens 2.000 Zeichen eingeben.")
+            if teacher == base:
+                raise RuntimeError("Bitte zwei unterschiedliche Modelle auswählen.")
+            if teacher not in {m["path"] for m in list_models() + list_tuned()}:
+                raise RuntimeError("Das Lehrermodell ist lokal nicht verfügbar.")
+            strength_cfg = STRENGTH.get(opts.get("strength", "m"), STRENGTH["m"])
+            raw_target = opts.get("teacherExamples")
+            try:
+                target = max(4, min(100, int(raw_target))) if raw_target is not None else strength_cfg["teacher_examples"]
+            except (TypeError, ValueError):
+                target = strength_cfg["teacher_examples"]
+            self.proc = None
             self.state = {
-                "status": "running", "name": name, "base": base, "baseName": opts.get("baseName") or Path(base).name,
-                "strength": opts.get("strength", "m"), "autoStop": bool(opts.get("autoStop", True)),
-                "examples": len(examples), "iters": iters, "iter": 0, "every": every,
-                "itPerSec": None, "etaSeconds": None, "trainLoss": None, "valLosses": [],
-                "bestVal": None, "bestIter": None, "startedAt": time.time(), "job": str(job),
-                "message": None, "result": None, "format": opts.get("format", "mlx"),
+                "status": "preparing", "name": opts["name"], "baseName": opts.get("baseName"),
+                "teacherName": opts.get("teacherName") or Path(teacher).name,
+                "teacherExamples": 0, "teacherTotal": target,
+                "recentExamples": [], "recentLogs": [],
             }
-            logf = open(job / "train.log", "w")
-            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
-            threading.Thread(target=self._follow, args=(self.proc, logf), daemon=True).start()
-            log("Training gestartet", name, base, iters, "Schritte")
+            threading.Thread(target=self._prepare_teacher, args=(opts, chats, texts, topic, target), daemon=True).start()
             return self.state
+
+    def _prepare_teacher(self, opts: dict, chats: list[dict], texts: list[str], topic: str, target: int = 24):
+        teacher = opts["teacher"]
+        generated = {}
+        failure = None
+        try:
+            for _ in range(max(8, target // 2)):
+                if self.state["status"] == "discarded":
+                    break
+                if len(generated) >= target:
+                    break
+                previous = [example["messages"][0]["content"] for example in generated.values()]
+                prompt = (
+                    f"Erstelle vier unterschiedliche Trainingsbeispiele zum Thema {topic!r}. "
+                    "Antworte ausschließlich mit einem JSON-Array aus vier Objekten mit den "
+                    'Schlüsseln "question" und "answer". Schreibe kurze, eigenständige Fragen und Antworten. '
+                    f"Vermeide diese bisherigen Fragen: {json.dumps(previous, ensure_ascii=False)}"
+                )
+                try:
+                    response = chat_once(teacher, prompt, max_tokens=2048, strict=True)
+                except Exception as step_error:
+                    log(f"Lehrer-Anfrage abgebrochen nach {len(generated)}/{target} Beispielen: {step_error}")
+                    if len(generated) >= 8:
+                        break
+                    raise
+                cleaned = re.sub(r"<think>.*?</think>", "", response, flags=re.DOTALL | re.IGNORECASE).strip()
+                cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE).strip()
+                if not cleaned.startswith("["):
+                    start_idx = cleaned.find("[")
+                    end_idx = cleaned.rfind("]")
+                    if start_idx != -1 and end_idx > start_idx:
+                        cleaned = cleaned[start_idx:end_idx + 1]
+                try:
+                    rows = json.loads(cleaned)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(rows, list):
+                    continue
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    question, answer = row.get("question"), row.get("answer")
+                    if not isinstance(question, str) or not isinstance(answer, str) or not question.strip() or not answer.strip():
+                        continue
+                    key = question.strip().casefold()
+                    if key not in generated:
+                        generated[key] = {"messages": [
+                            {"role": "user", "content": question.strip()},
+                            {"role": "assistant", "content": answer.strip()},
+                        ]}
+                        recent = self.state.setdefault("recentExamples", [])
+                        recent.append(question.strip()[:90])
+                        if len(recent) > 6:
+                            del recent[:-6]
+                    if len(generated) == target:
+                        break
+                self.state["teacherExamples"] = len(generated)
+        except Exception as error:
+            log(f"Lehrer-Fehler: {error}")
+            failure = str(error)
+        finally:
+            unload_other_models(None)
+        with self.lock:
+            if self.state["status"] == "discarded":
+                self.state = {"status": "idle"}
+                return
+            try:
+                if failure and len(generated) < 8:
+                    raise RuntimeError(failure)
+                if len(generated) < 4:
+                    raise RuntimeError("Das Lehrermodell hat zu wenige gültige Frage-Antwort-Paare erstellt.")
+                self._start_lora(opts, chats + list(generated.values()), texts)
+            except Exception as error:
+                log(f"Training-Startfehler nach Lehrer-Phase: {error}")
+                self.state.update(status="error", message=str(error)[:400])
+
+    def _start_lora(self, opts: dict, chats: list[dict], texts: list[str]) -> dict:
+        base = opts["base"]
+        name = opts["name"].strip() or "Angepasst"
+        strength = STRENGTH.get(opts.get("strength", "m"), STRENGTH["m"])
+        if chats and texts:
+            # mlx-lm needs one format per dataset: chat examples win, text becomes chat-like prose.
+            texts_as_chat = [{"messages": [{"role": "user", "content": "Erzähl mir davon."}, {"role": "assistant", "content": t}]} for t in texts]
+            examples = chats + texts_as_chat
+        elif chats:
+            examples = chats
+        else:
+            examples = [{"text": t} for t in texts]
+        if len(examples) < 4:
+            raise RuntimeError("Zu wenige Beispiele. Bitte mindestens 4 hinzufügen.")
+        job = JOBS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}"
+        data = job / "data"
+        data.mkdir(parents=True)
+        random.shuffle(examples)
+        n_val = max(1, round(len(examples) * 0.1)) if opts.get("autoStop", True) else max(1, len(examples) // 20)
+        val, train = examples[:n_val], examples[n_val:]
+        for fname, rows in (("train.jsonl", train), ("valid.jsonl", val), ("test.jsonl", val)):
+            with open(data / fname, "w") as f:
+                for r in rows:
+                    f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        unload_other_models(None)
+        ram_gb = system_info().get("memoryGb", 16)
+        low_ram = ram_gb <= 24
+        batch = 1 if low_ram else (max(1, min(4, len(val), len(train))) if len(train) >= 8 else 1)
+        grad_accum = 2 if low_ram and len(train) >= 4 else 1
+        max_seq = 1024 if low_ram else 2048
+        eff_batch = max(1, batch * grad_accum)
+        iters = max(20, math.ceil(len(train) * strength["epochs"] / eff_batch))
+        every = max(10, iters // 20)
+        cfg = job / "lora.yaml"
+        cfg.write_text(
+            f"lora_parameters:\n  rank: {strength['rank']}\n  scale: 20.0\n  dropout: 0.0\n")
+        adapters = job / "adapters"
+        cmd = [PY, "-m", "mlx_lm", "lora", "--model", base, "--train", "--data", str(data),
+               "--batch-size", str(batch), "--grad-accumulation-steps", str(grad_accum),
+               "--max-seq-length", str(max_seq), "--iters", str(iters),
+               "--num-layers", str(strength["layers"]),
+               "--learning-rate", str(strength["lr"]), "--steps-per-eval", str(every),
+               "--save-every", str(every), "--val-batches", "-1", "--adapter-path", str(adapters),
+               "-c", str(cfg), "--grad-checkpoint"]
+        prev_examples = list(self.state.get("recentExamples") or [])
+        prev_teacher = self.state.get("teacherName") or opts.get("teacherName")
+        state = {
+            "status": "running", "name": name, "base": base, "baseName": opts.get("baseName") or Path(base).name,
+            "teacherName": prev_teacher,
+            "strength": opts.get("strength", "m"), "autoStop": bool(opts.get("autoStop", True)),
+            "examples": len(examples), "iters": iters, "iter": 0, "every": every,
+            "itPerSec": None, "tokPerSec": None, "etaSeconds": None, "trainLoss": None, "valLosses": [],
+            "bestVal": None, "bestIter": None, "startedAt": time.time(), "job": str(job),
+            "message": None, "result": None, "format": opts.get("format", "mlx"),
+            "recentExamples": prev_examples, "recentLogs": [],
+        }
+        logf = open(job / "train.log", "w")
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        self.state = state
+        threading.Thread(target=self._follow, args=(self.proc, logf), daemon=True).start()
+        log("Training gestartet", name, base, iters, "Schritte")
+        return self.state
 
     def _follow(self, proc: subprocess.Popen, logf):
         st = self.state
@@ -472,6 +935,10 @@ class Training:
                 it, v = int(m.group(1)), float(m.group(2))
                 st["iter"] = max(st["iter"], it)
                 st["valLosses"].append([it, v])
+                logs = st.setdefault("recentLogs", [])
+                logs.append(f"Schritt {it} · Prüfwert (Loss) {v:.2f}")
+                if len(logs) > 8:
+                    del logs[:-8]
                 if st["bestVal"] is None or v < st["bestVal"] - 0.005:
                     st["bestVal"], st["bestIter"], stale = v, it, 0
                 elif it > 0:
@@ -481,11 +948,22 @@ class Training:
                         st["message"] = "early"
                         proc.terminate()
                 continue
-            m = re.match(r"\s*(\d+)\s+([\d.]+)\s*[\u25bc\u25b2\u25ac=-]?\s+[\d,]+\s", line)
+            m = re.match(r"\s*(\d+)\s+([\d.]+)\s*[\u25bc\u25b2\u25ac=-]?\s+([\d,]+)\s", line)
             if m:
                 it = int(m.group(1))
                 st["iter"] = max(st["iter"], it)
                 st["trainLoss"] = float(m.group(2))
+                try:
+                    tok_s = int(m.group(3).replace(",", ""))
+                    st["tokPerSec"] = tok_s
+                except ValueError:
+                    tok_s = None
+                logs = st.setdefault("recentLogs", [])
+                logs.append(
+                    f"Schritt {it} · Train-Loss {st['trainLoss']:.2f}" + (f" · {tok_s} tok/s" if tok_s else "")
+                )
+                if len(logs) > 8:
+                    del logs[:-8]
                 now = time.time()
                 if t0 is None:
                     t0 = (now, it)
@@ -564,13 +1042,18 @@ class Training:
             self.state["status"] = "running"
 
     def stop(self, keep: bool):
-        if not self.proc or self.state.get("status") not in ("running", "paused"):
-            return
-        if self.state.get("status") == "paused":
-            self.proc.send_signal(signal.SIGCONT)
-        self.state["status"] = "stopping" if keep else "discarded"
-        self.state["message"] = "stopped" if keep else None
-        self.proc.terminate()
+        with self.lock:
+            if self.state.get("status") == "preparing":
+                self.state["status"] = "discarded"
+                return
+            if not self.proc or self.state.get("status") not in ("running", "paused"):
+                return
+            if self.state.get("status") == "paused":
+                self.proc.send_signal(signal.SIGCONT)
+            self.state["status"] = "stopping" if keep else "discarded"
+            self.state["message"] = "stopped" if keep else None
+            self.proc.terminate()
+
 
     def reset(self):
         if self.state.get("status") in ("done", "error", "idle"):
@@ -848,11 +1331,11 @@ def team_ask(run: dict, member: dict, prompt: str) -> str:
         model = run["models"].get("lo")
         if not model:
             raise RuntimeError("Kein lokales Modell geladen.")
-        port, name = ensure_runtime(model)
-        member["output"] = "Arbeitet …"
-        return _http_chat("127.0.0.1", port, "/v1/chat/completions",
-                          {"model": name, "messages": [{"role": "user", "content": _model_content(prompt, files)}],
-                           "max_tokens": 4000, "stream": False}, {}, member=member)
+        with use_runtime(model) as (port, name):
+            member["output"] = "Arbeitet …"
+            return _http_chat("127.0.0.1", port, "/v1/chat/completions",
+                              {"model": name, "messages": [{"role": "user", "content": _model_content(prompt, files)}],
+                               "max_tokens": 4000, "stream": False}, {}, member=member)
     if mid == "or":
         model, key = run["models"].get("or"), run.get("openrouterKey")
         if not model or not key:
@@ -1166,13 +1649,71 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = json.loads(raw or b"{}")
             model = body.get("model") or ""
-            port, name = ensure_runtime(model)
-        except Exception as e:  # noqa: BLE001
-            return self._json(503, {"error": {"message": str(e)}})
+            changed = False
+            cfg = load_settings()
+            if isinstance(body, dict) and "max_tokens" not in body and "max_completion_tokens" not in body:
+                body["max_tokens"] = cfg.get("maxTokens", 8192)
+                changed = True
+            if isinstance(body, dict) and cfg.get("temperature") is not None:
+                body["temperature"] = cfg["temperature"]
+                changed = True
+            if isinstance(body, dict) and str(model).lower().endswith(".gguf") and "gemma" in str(model).lower():
+                if "tools" in body or "tool_choice" in body:
+                    body.pop("tools", None)
+                    body.pop("tool_choice", None)
+                    changed = True
+                msgs = body.get("messages")
+                if isinstance(msgs, list) and msgs:
+                    sys_parts, norm = [], []
+                    for m in msgs:
+                        if not isinstance(m, dict):
+                            continue
+                        role = m.get("role") or "user"
+                        content = m.get("content")
+                        if isinstance(content, list):
+                            text = "\n".join(p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text")
+                        else:
+                            text = "" if content is None else str(content)
+                        if role in ("system", "developer"):
+                            if text.strip():
+                                sys_parts.append(text.strip())
+                            continue
+                        mapped = "assistant" if role == "assistant" else "user"
+                        if not norm and mapped == "assistant":
+                            norm.append({"role": "user", "content": "Hallo"})
+                        if norm and norm[-1]["role"] == mapped:
+                            norm[-1]["content"] = (norm[-1]["content"] + "\n\n" + text).strip()
+                        else:
+                            norm.append({"role": mapped, "content": text})
+                    if sys_parts:
+                        prefix = "\n\n".join(sys_parts)
+                        if norm and norm[0]["role"] == "user":
+                            norm[0]["content"] = f"{prefix}\n\n{norm[0]['content']}".strip()
+                        else:
+                            norm.insert(0, {"role": "user", "content": prefix})
+                    if norm:
+                        body["messages"] = norm
+                        changed = True
+            if changed:
+                raw = json.dumps(body, ensure_ascii=False).encode()
+        except (ValueError, AttributeError):
+            return self._json(400, {"error": {"message": "Ungültige Modellanfrage."}})
+        try:
+            with use_runtime(model) as (port, _):
+                self._forward_runtime(method, port, raw)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception as error:  # noqa: BLE001
+            if not getattr(self, "_runtime_response_started", False):
+                return self._json(503, {"error": {"message": str(error)}})
+
+    def _forward_runtime(self, method: str, port: int, raw: bytes):
+        self._runtime_response_started = False
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1800)
         headers = {"Content-Type": "application/json"}
         conn.request(method, self.path, raw, headers)
         resp = conn.getresponse()
+        self._runtime_response_started = True
         self.send_response(resp.status)
         for k, v in resp.getheaders():
             if k.lower() in ("content-length", "transfer-encoding", "connection"):
@@ -1197,9 +1738,11 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith("/v1/"):
             return self._proxy("GET")
         if url.path == "/api/system":
-            return self._json(200, system_info())
+            return self._json(200, system_info() | load_settings())
+        if url.path == "/api/settings":
+            return self._json(200, load_settings())
         if url.path == "/api/models":
-            return self._json(200, {"models": list_models(), "downloads": list(downloads.values())})
+            return self._json(200, {"models": list_models(), "downloads": list_downloads()})
         if url.path == "/api/agents":
             return self._json(200, {"agents": list_agents("fresh" in url.query)})
         if url.path == "/api/tuned":
@@ -1241,10 +1784,19 @@ class Handler(BaseHTTPRequestHandler):
                 n = int(self.headers.get("Content-Length") or 0)
                 return self._json(200, training.add_upload(name, self.rfile.read(n)))
             b = self._body()
+            if url.path == "/api/models/unload-others":
+                unload_other_models(b.get("keep"))
+                return self._json(200, {"ok": True})
+            if url.path == "/api/settings":
+                return self._json(200, save_settings(b))
             if url.path == "/api/download":
                 return self._json(200, start_download(b["repo"], b.get("format", "mlx"), b.get("name") or b["repo"],
                                                      b.get("capabilities", ""), b.get("quant", "Q4_K_M"),
                                                      b.get("hfToken") or None))
+            if url.path == "/api/download/cancel":
+                return self._json(200, cancel_download(b["id"]))
+            if url.path == "/api/download/discard":
+                return self._json(200, discard_download(b["id"]))
             if url.path == "/api/models/delete":
                 p = Path(b["path"])
                 folder = p.parent if p.suffix == ".gguf" else p
@@ -1299,8 +1851,19 @@ def main():
         os.chmod(TOKEN_FILE, 0o600)
     _load_team_chats()
     log(f"Lokale KI läuft auf {HOST}:{PORT}, Modelle in {BASE}")
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    def stop_service(_signum, _frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, stop_service)
+    try:
+        ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    finally:
+        with runtime_lock:
+            for kind in list(runtimes):
+                stop_runtime(kind)
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--download-worker"]:
+        sys.exit(download_worker())
     main()

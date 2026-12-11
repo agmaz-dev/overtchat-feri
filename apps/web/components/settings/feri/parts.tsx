@@ -1,5 +1,6 @@
 "use client";
 
+import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 
@@ -52,6 +53,7 @@ export interface ModelRow {
   id: string;
   caps: string;
   value: string;
+  metric?: React.ReactNode;
   status?: React.ReactNode;
   action: React.ReactNode;
   query?: string;
@@ -69,29 +71,36 @@ export function ModelTable({
   rows,
   valueLabel,
   valueWidth,
+  metricLabel,
   actionWidth,
   countLabel,
   bodyClassName,
+  compact = false,
   empty,
 }: {
   rows: ModelRow[];
   valueLabel: string;
   valueWidth: number;
+  metricLabel?: string;
   actionWidth: number;
   countLabel?: string;
   bodyClassName?: string;
+  compact?: boolean;
   empty?: React.ReactNode;
 }) {
   const { t } = useTranslation();
+  const capabilityColumns = compact ? "40px 58px 46px 34px" : "repeat(4,68px)";
+  const metricWidth = compact ? 88 : 128;
   const grid: React.CSSProperties = {
     display: "grid",
-    gridTemplateColumns: `minmax(0,1fr) repeat(4,68px) ${valueWidth}px ${actionWidth}px`,
-    columnGap: 8,
+    gridTemplateColumns: `minmax(0,1fr) ${capabilityColumns} ${valueWidth}px ${metricLabel ? `${metricWidth}px ` : ""}${actionWidth}px`,
+    columnGap: compact ? 6 : 8,
     alignItems: "center",
   };
+  const minWidth = compact || !metricLabel ? "min-w-[640px]" : "min-w-[760px]";
   return (
     <div className="divide-y divide-border/70 overflow-x-auto border-y">
-      <div className="min-w-[640px] py-2 text-[11px] font-medium text-muted-foreground" style={grid}>
+      <div className={cn(minWidth, "py-2 text-[11px] font-medium text-muted-foreground")} style={grid}>
         <span>{countLabel ?? t("feri.local.columns.model")}</span>
         {CAPS.map(([, key]) => (
           <span key={key} className="text-center">
@@ -99,21 +108,22 @@ export function ModelTable({
           </span>
         ))}
         <span className="text-right">{valueLabel}</span>
+        {metricLabel && <span className="text-right">{metricLabel}</span>}
         <span />
       </div>
-      <div className={cn("min-w-[640px] divide-y divide-border/70", bodyClassName)}>
+      <div className={cn(minWidth, "divide-y divide-border/70", bodyClassName)}>
         {rows.length === 0 && empty}
         {rows.map((row) => (
-          <div key={row.key} className="py-3" style={grid}>
-            <div className="flex min-w-0 items-start gap-3">
+          <div key={row.key} className={compact ? "py-2" : "py-3"} style={grid}>
+            <div className={cn("flex min-w-0 items-start", compact ? "gap-2" : "gap-3")}>
               <Initials text={row.ini} className="mt-0.5" />
               <div className="min-w-0">
-                <div className="truncate text-sm font-medium text-foreground">{row.name}</div>
-                <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                <div className={cn("text-sm font-medium text-foreground", compact ? "[overflow-wrap:anywhere]" : "truncate")}>{row.name}</div>
+                <div className={cn("flex min-w-0 items-center gap-x-2 gap-y-1 text-xs text-muted-foreground", compact ? "mt-0.5 flex-wrap" : "mt-1")}>
                   {row.status}
                   <span className="truncate">{row.owner}</span>
                 </div>
-                <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground" title={row.id}>
+                <div className={cn("mt-0.5 font-mono text-xs text-muted-foreground", compact ? "[overflow-wrap:anywhere]" : "truncate")} title={row.id}>
                   {row.id}
                 </div>
               </div>
@@ -121,13 +131,19 @@ export function ModelTable({
             {CAPS.map(([letter, key]) => (
               <div key={key} className="flex justify-center">
                 {row.caps.includes(letter) ? (
-                  <CapChip label={t(`feri.local.columns.${key}`)} />
+                  compact ? (
+                    <span title={t(`feri.local.columns.${key}`)} className="text-muted-foreground">
+                      <Check className="size-3.5" aria-hidden="true" />
+                      <span className="sr-only">{t(`feri.local.columns.${key}`)}</span>
+                    </span>
+                  ) : <CapChip label={t(`feri.local.columns.${key}`)} />
                 ) : (
                   <span className="text-xs text-muted-foreground/40">–</span>
                 )}
               </div>
             ))}
             <div className="text-right text-xs tabular-nums text-muted-foreground">{row.value}</div>
+            {metricLabel && <div className="text-right text-xs tabular-nums text-muted-foreground">{row.metric ?? "–"}</div>}
             <div className="flex justify-end">{row.action}</div>
           </div>
         ))}

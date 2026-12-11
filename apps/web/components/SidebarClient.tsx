@@ -1,5 +1,6 @@
 "use client";
 
+import { desktopBridge } from "@/lib/desktop";
 import { Link, useLocation, useRouter } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -292,13 +293,15 @@ export function SidebarClient({ isAdmin }: { isAdmin: boolean }) {
   return (
     <>
       <div data-titlebar data-titlebar-inset className="flex h-14 shrink-0 items-start justify-between px-3 pt-1.5">
-        {/* eslint-disable-next-line i18next/no-literal-string -- product name */}
-        <img src="/faki-logo.png" alt="FA KI" className="size-12 shrink-0 rounded-lg" />
+        {!desktopBridge()?.localMode && (
+          // eslint-disable-next-line i18next/no-literal-string -- product name
+          <img src="/faki-logo.png" alt="FA KI" className="size-12 shrink-0 rounded-lg" />
+        )}
         <button
           type="button"
           onClick={closeSidebar}
           aria-label={t("sidebar.toggle.collapse")}
-          className="rounded-md p-1.5 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground max-md:p-2.5"
+          className="ml-auto rounded-md p-1.5 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground max-md:p-2.5"
         >
           <PanelLeft className="size-4" />
         </button>

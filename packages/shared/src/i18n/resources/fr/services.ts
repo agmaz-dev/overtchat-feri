@@ -1,6 +1,14 @@
 import type { Translation } from "../../catalog";
 
 export const services: Translation["services"] = {
+  browserHome: {
+    title: "Navigateur latéral",
+    label: "Page de démarrage",
+    description: "Le bouton du navigateur ouvre cette adresse. Laissez le champ vide pour utiliser Google.",
+    saved: "Page de démarrage enregistrée.",
+    invalid: "Saisissez une adresse Web valide.",
+    error: "Impossible de charger ou d’enregistrer la page de démarrage.",
+  },
   page: {
     title: "Services",
     description:

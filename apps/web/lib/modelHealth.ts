@@ -1,6 +1,7 @@
 import "server-only";
 import { generateText, tool } from "ai";
 import { z } from "zod";
+import { isLocalAiModel } from "@/lib/feri/local-ai";
 import { isProviderConfigurationError } from "@/lib/providers/server/errors";
 import { createConfiguredLanguageModel } from "@/lib/providers/server/registry";
 import type { ProviderModelConfig } from "@/lib/providers/server/types";
@@ -35,7 +36,8 @@ export async function pingModel(
   const started = Date.now();
   try {
     const { model, providerOptions } = createConfiguredLanguageModel(config);
-    const verifyToolCalling = config.toolCallingEnabled !== false;
+    const isLocal = isLocalAiModel(config.baseUrl);
+    const verifyToolCalling = !isLocal && config.toolCallingEnabled !== false;
     const result = await generateText({
       model,
       ...(verifyToolCalling
@@ -45,9 +47,9 @@ export async function pingModel(
             tools: connectionCheckTools,
             toolChoice: "required" as const,
           }
-        : { prompt: "Say hi in one short sentence." }),
-      maxOutputTokens: 64,
-      abortSignal: AbortSignal.timeout(30_000),
+        : { prompt: isLocal ? "Antworte kurz mit OK." : "Say hi in one short sentence." }),
+      maxOutputTokens: isLocal ? 256 : 64,
+      abortSignal: AbortSignal.timeout(isLocal ? 90_000 : 30_000),
       providerOptions,
     });
 

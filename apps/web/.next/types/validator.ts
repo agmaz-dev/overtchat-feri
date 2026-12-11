@@ -549,6 +549,116 @@ type RouteHandlerConfig<Route extends AppRouteHandlerRoutes = AppRouteHandlerRou
   type __Unused = __Check
 }
 
+// Validate ../../app/api/feri/connectors/route.ts
+{
+  type __IsExpected<Specific extends RouteHandlerConfig<"/api/feri/connectors">> = Specific
+  const handler = {} as typeof import("../../app/api/feri/connectors/route.js")
+  type __Check = __IsExpected<typeof handler>
+  
+  // @ts-ignore
+  type __Unused = __Check
+}
+
+// Validate ../../app/api/feri/hf/models/route.ts
+{
+  type __IsExpected<Specific extends RouteHandlerConfig<"/api/feri/hf/models">> = Specific
+  const handler = {} as typeof import("../../app/api/feri/hf/models/route.js")
+  type __Check = __IsExpected<typeof handler>
+  
+  // @ts-ignore
+  type __Unused = __Check
+}
+
+// Validate ../../app/api/feri/local-ai/[...path]/route.ts
+{
+  type __IsExpected<Specific extends RouteHandlerConfig<"/api/feri/local-ai/[...path]">> = Specific
+  const handler = {} as typeof import("../../app/api/feri/local-ai/[...path]/route.js")
+  type __Check = __IsExpected<typeof handler>
+  
+  // @ts-ignore
+  type __Unused = __Check
+}
+
+// Validate ../../app/api/feri/local-ai/register/route.ts
+{
+  type __IsExpected<Specific extends RouteHandlerConfig<"/api/feri/local-ai/register">> = Specific
+  const handler = {} as typeof import("../../app/api/feri/local-ai/register/route.js")
+  type __Check = __IsExpected<typeof handler>
+  
+  // @ts-ignore
+  type __Unused = __Check
+}
+
+// Validate ../../app/api/feri/local-memory/route.ts
+{
+  type __IsExpected<Specific extends RouteHandlerConfig<"/api/feri/local-memory">> = Specific
+  const handler = {} as typeof import("../../app/api/feri/local-memory/route.js")
+  type __Check = __IsExpected<typeof handler>
+  
+  // @ts-ignore
+  type __Unused = __Check
+}
+
+// Validate ../../app/api/feri/openrouter/add/route.ts
+{
+  type __IsExpected<Specific extends RouteHandlerConfig<"/api/feri/openrouter/add">> = Specific
+  const handler = {} as typeof import("../../app/api/feri/openrouter/add/route.js")
+  type __Check = __IsExpected<typeof handler>
+  
+  // @ts-ignore
+  type __Unused = __Check
+}
+
+// Validate ../../app/api/feri/openrouter/credits/route.ts
+{
+  type __IsExpected<Specific extends RouteHandlerConfig<"/api/feri/openrouter/credits">> = Specific
+  const handler = {} as typeof import("../../app/api/feri/openrouter/credits/route.js")
+  type __Check = __IsExpected<typeof handler>
+  
+  // @ts-ignore
+  type __Unused = __Check
+}
+
+// Validate ../../app/api/feri/openrouter/key/route.ts
+{
+  type __IsExpected<Specific extends RouteHandlerConfig<"/api/feri/openrouter/key">> = Specific
+  const handler = {} as typeof import("../../app/api/feri/openrouter/key/route.js")
+  type __Check = __IsExpected<typeof handler>
+  
+  // @ts-ignore
+  type __Unused = __Check
+}
+
+// Validate ../../app/api/feri/telegram/route.ts
+{
+  type __IsExpected<Specific extends RouteHandlerConfig<"/api/feri/telegram">> = Specific
+  const handler = {} as typeof import("../../app/api/feri/telegram/route.js")
+  type __Check = __IsExpected<typeof handler>
+  
+  // @ts-ignore
+  type __Unused = __Check
+}
+
+// Validate ../../app/api/feri/training-chats/route.ts
+{
+  type __IsExpected<Specific extends RouteHandlerConfig<"/api/feri/training-chats">> = Specific
+  const handler = {} as typeof import("../../app/api/feri/training-chats/route.js")
+  type __Check = __IsExpected<typeof handler>
+  
+  // @ts-ignore
+  type __Unused = __Check
+}
+
+// Validate ../../app/api/feri/usage/route.ts
+{
+  type __IsExpected<Specific extends RouteHandlerConfig<"/api/feri/usage">> = Specific
+  const handler = {} as typeof import("../../app/api/feri/usage/route.js")
+  type __Check = __IsExpected<typeof handler>
+  
+  // @ts-ignore
+  type __Unused = __Check
+}
+
 // Validate ../../app/api/host-connectors/channel/route.ts
 {
   type __IsExpected<Specific extends RouteHandlerConfig<"/api/host-connectors/channel">> = Specific

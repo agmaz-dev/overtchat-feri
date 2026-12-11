@@ -1,6 +1,14 @@
 import type { Translation } from "../../catalog";
 
 export const services: Translation["services"] = {
+  browserHome: {
+    title: "侧边浏览器",
+    label: "起始页",
+    description: "浏览器按钮会打开此地址。留空时使用 Google。",
+    saved: "起始页已保存。",
+    invalid: "请输入有效的网址。",
+    error: "无法加载或保存起始页。",
+  },
   page: {
     title: "服务",
     description: "管理此服务器的搜索和语音服务商。本地服务可通过 overtchat setup 安装。",

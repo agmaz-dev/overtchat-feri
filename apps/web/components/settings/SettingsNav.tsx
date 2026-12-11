@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { authClient } from "@/lib/auth/client";
+import { desktopBridge } from "@/lib/desktop";
 
 type SettingsPath =
   | "/settings/general"
@@ -123,7 +124,12 @@ export function SettingsNav() {
   const { data: session } = authClient.useSession();
   const isAdmin = session?.user?.role === "admin";
 
-  const groups = isAdmin ? [...USER_GROUPS, ADMIN_GROUP] : USER_GROUPS;
+  const availableGroups = isAdmin ? [...USER_GROUPS, ADMIN_GROUP] : USER_GROUPS;
+  const groups = desktopBridge()?.localMode
+    ? availableGroups.map((group) => group.id === "account"
+      ? { ...group, items: group.items.filter((item) => item.id !== "profile" && item.id !== "security") }
+      : group)
+    : availableGroups;
   const currentItem =
     groups
       .flatMap((group) => group.items)

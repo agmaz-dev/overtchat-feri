@@ -130,9 +130,11 @@ function exposeBridge(): void {
     },
     setBadge: (badge: DesktopBadge) => ipcRenderer.invoke(IPC.setBadge, badge),
     revealWindow: () => ipcRenderer.invoke(IPC.revealWindow),
+    browserHome: (url) => ipcRenderer.invoke(IPC.browserHome, url),
     toggleBrowser: () => ipcRenderer.invoke(IPC.toggleBrowser),
     getSystemIdleSeconds: () => ipcRenderer.invoke(IPC.systemIdle),
     signInWithProvider: () => ipcRenderer.invoke(IPC.signInWithProvider),
+    previewHtmlInBrowser: (source: string) => ipcRenderer.invoke(IPC.previewHtmlInBrowser, source),
     openInBrowser: (url: string) => ipcRenderer.invoke(IPC.openInBrowser, url),
     tunnel: {
       getState: () => ipcRenderer.invoke(IPC.tunnelState),

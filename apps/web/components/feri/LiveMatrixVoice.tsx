@@ -1,0 +1,631 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AudioLines, Mic, MicOff, Square } from "lucide-react";
+import { apiUrl } from "@/lib/api-url";
+import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
+import { cn } from "@/lib/utils";
+import { MatrixVoiceAvatar, type LiveVoicePhase } from "./MatrixVoiceAvatar";
+
+export interface LiveMatrixVoiceHandle {
+  active: boolean;
+  muted: boolean;
+  phase: LiveVoicePhase;
+  audioLevelRef: React.MutableRefObject<number>;
+  start: () => Promise<void>;
+  stop: () => void;
+  toggleMute: () => void;
+}
+
+/** Downsamples Float32 PCM to 16 kHz mono 16-bit WAV so Parakeet decodes it immediately. */
+function encodeWav16k(chunks: Float32Array[], sourceRate: number): Blob {
+  let total = 0;
+  for (const c of chunks) total += c.length;
+  const merged = new Float32Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.length;
+  }
+
+  const targetRate = 16000;
+  const ratio = sourceRate / targetRate;
+  const outLen = Math.max(1, Math.floor(merged.length / ratio));
+  const buffer = new ArrayBuffer(44 + outLen * 2);
+  const view = new DataView(buffer);
+
+  const writeStr = (pos: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + outLen * 2, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, outLen * 2, true);
+
+  for (let i = 0; i < outLen; i++) {
+    const srcIdx = Math.min(merged.length - 1, Math.floor(i * ratio));
+    const sample = Math.max(-1, Math.min(1, merged[srcIdx]));
+    view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+/** Strips markdown & code blocks so Anton reads clean natural German prose. */
+function cleanForSpeech(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[#>*_~|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Splits complete sentences off the front of a streaming buffer. */
+function takeCompleteSentences(text: string): { sentences: string[]; rest: string } {
+  const sentences: string[] = [];
+  let rest = text;
+  const pattern = /^([\s\S]{18,}?[.!?…]+)(?:\s+|$)/;
+  while (true) {
+    const match = rest.match(pattern);
+    if (!match) break;
+    sentences.push(match[1].trim());
+    rest = rest.slice(match[0].length);
+  }
+  return { sentences, rest };
+}
+
+export function useLiveMatrixVoice({
+  onSend,
+  busy,
+  latestReplyId,
+  latestReplyText,
+}: {
+  onSend: (text: string) => void;
+  busy: boolean;
+  latestReplyId: string | null;
+  latestReplyText: string;
+}): LiveMatrixVoiceHandle {
+  const [active, setActive] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [phase, setPhase] = useState<LiveVoicePhase>("listening");
+
+  const activeRef = useRef(false);
+  const mutedRef = useRef(false);
+  const busyRef = useRef(busy);
+  const phaseRef = useRef<LiveVoicePhase>("listening");
+  const audioLevelRef = useRef(0);
+  const onSendRef = useRef(onSend);
+  onSendRef.current = onSend;
+  busyRef.current = busy;
+  mutedRef.current = muted;
+  phaseRef.current = phase;
+
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const activeSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const levelRafRef = useRef(0);
+
+  // Sentence-level streaming TTS queue
+  const ttsQueueRef = useRef<Array<{ text: string; promise: Promise<ArrayBuffer | null> }>>([]);
+  const ttsPlayingRef = useRef(false);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const trackedReplyIdRef = useRef<string | null>(latestReplyId);
+  const spokenCharOffsetRef = useRef(0);
+  const awaitingNewReplyRef = useRef(false);
+
+  const stopPlayback = useCallback(() => {
+    ttsAbortRef.current?.abort();
+    ttsAbortRef.current = null;
+    ttsQueueRef.current = [];
+    ttsPlayingRef.current = false;
+    cancelAnimationFrame(levelRafRef.current);
+    if (activeSourceRef.current) {
+      try {
+        activeSourceRef.current.onended = null;
+        activeSourceRef.current.stop();
+        activeSourceRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      activeSourceRef.current = null;
+    }
+    audioLevelRef.current = 0;
+  }, []);
+
+  const stop = useCallback(() => {
+    activeRef.current = false;
+    awaitingNewReplyRef.current = false;
+    setActive(false);
+    setMuted(false);
+    setPhase("listening");
+    stopPlayback();
+    if (processorRef.current) {
+      processorRef.current.onaudioprocess = null;
+      try {
+        processorRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      processorRef.current = null;
+    }
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    void audioCtxRef.current?.close().catch(() => undefined);
+    audioCtxRef.current = null;
+  }, [stopPlayback]);
+
+  useEffect(() => () => stop(), [stop]);
+
+  const drainTtsQueue = useCallback(async () => {
+    if (ttsPlayingRef.current || !activeRef.current) return;
+    ttsPlayingRef.current = true;
+    try {
+      while (activeRef.current && ttsQueueRef.current.length > 0) {
+        const item = ttsQueueRef.current.shift()!;
+        const bytes = await item.promise;
+        if (!bytes || !activeRef.current) continue;
+
+        const ctx = audioCtxRef.current ?? new AudioContext();
+        audioCtxRef.current = ctx;
+        if (ctx.state === "suspended") await ctx.resume();
+
+        const decoded = await ctx.decodeAudioData(bytes.slice(0));
+        if (!activeRef.current) break;
+
+        setPhase("speaking");
+        await new Promise<void>((resolve) => {
+          const source = ctx.createBufferSource();
+          source.buffer = decoded;
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          source.connect(analyser);
+          analyser.connect(ctx.destination);
+          activeSourceRef.current = source;
+
+          const data = new Uint8Array(analyser.frequencyBinCount);
+          let finished = false;
+          const track = () => {
+            if (finished || !activeRef.current || activeSourceRef.current !== source) {
+              audioLevelRef.current = 0;
+              return;
+            }
+            analyser.getByteTimeDomainData(data);
+            let sum = 0;
+            for (let i = 0; i < data.length; i++) {
+              const v = (data[i] - 128) / 128;
+              sum += v * v;
+            }
+            audioLevelRef.current = Math.sqrt(sum / data.length);
+            levelRafRef.current = requestAnimationFrame(track);
+          };
+
+          source.onended = () => {
+            finished = true;
+            cancelAnimationFrame(levelRafRef.current);
+            if (activeSourceRef.current === source) activeSourceRef.current = null;
+            audioLevelRef.current = 0;
+            try {
+              source.disconnect();
+              analyser.disconnect();
+            } catch {
+              // ignore
+            }
+            resolve();
+          };
+          source.start(0);
+          levelRafRef.current = requestAnimationFrame(track);
+        });
+      }
+    } catch {
+      audioLevelRef.current = 0;
+    } finally {
+      ttsPlayingRef.current = false;
+      audioLevelRef.current = 0;
+      if (activeRef.current && ttsQueueRef.current.length === 0) {
+        setPhase(busyRef.current ? "thinking" : "listening");
+      }
+    }
+  }, []);
+
+  const enqueueSentence = useCallback(
+    (sentence: string) => {
+      const cleaned = cleanForSpeech(sentence);
+      if (!cleaned || !activeRef.current) return;
+      if (!ttsAbortRef.current) ttsAbortRef.current = new AbortController();
+      const signal = ttsAbortRef.current.signal;
+      // Prefetch MP3 immediately in parallel so there is zero gap between sentences
+      const promise = fetch(apiUrl("/api/tts"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: cleaned }),
+        signal,
+      })
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .catch(() => null);
+      ttsQueueRef.current.push({ text: cleaned, promise });
+      void drainTtsQueue();
+    },
+    [drainTtsQueue],
+  );
+
+  // Stream sentences to Anton AS the model generates, then flush any remaining tail on completion!
+  useEffect(() => {
+    if (!active) {
+      trackedReplyIdRef.current = latestReplyId;
+      spokenCharOffsetRef.current = latestReplyText.length;
+      return;
+    }
+
+    if (latestReplyId && latestReplyId !== trackedReplyIdRef.current) {
+      trackedReplyIdRef.current = latestReplyId;
+      spokenCharOffsetRef.current = 0;
+      awaitingNewReplyRef.current = false;
+    }
+
+    if (!latestReplyId) {
+      if (busy && phaseRef.current !== "speaking") setPhase("thinking");
+      return;
+    }
+
+    // Ignore incomplete fenced code blocks so we don't read raw HTML/JS aloud
+    const cleanedFull = cleanForSpeech(
+      latestReplyText.replace(/```[\s\S]*$/, " "),
+    );
+    const unseen = cleanedFull.slice(spokenCharOffsetRef.current);
+
+    if (busy) {
+      if (phaseRef.current !== "speaking") setPhase("thinking");
+      const { sentences, rest } = takeCompleteSentences(unseen);
+      if (sentences.length > 0) {
+        spokenCharOffsetRef.current = cleanedFull.length - rest.length;
+        for (const s of sentences) enqueueSentence(s);
+      }
+    } else {
+      const finalCleaned = cleanForSpeech(latestReplyText);
+      const tail = finalCleaned.slice(spokenCharOffsetRef.current).trim();
+      if (tail) {
+        spokenCharOffsetRef.current = finalCleaned.length;
+        enqueueSentence(tail);
+      } else if (!ttsPlayingRef.current && ttsQueueRef.current.length === 0 && !awaitingNewReplyRef.current) {
+        setPhase("listening");
+      }
+    }
+  }, [active, busy, latestReplyId, latestReplyText, enqueueSentence]);
+
+  const start = useCallback(async () => {
+    if (activeRef.current) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      toast.error({ title: "Mikrofon wird in dieser Umgebung nicht unterstützt." });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      streamRef.current = stream;
+      const ctx = new AudioContext();
+      audioCtxRef.current = ctx;
+      if (ctx.state === "suspended") await ctx.resume();
+
+      const micSource = ctx.createMediaStreamSource(stream);
+      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      // Connect through a zero-gain node so ScriptProcessor fires without mic feedback
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
+      micSource.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(ctx.destination);
+      processorRef.current = processor;
+
+      trackedReplyIdRef.current = latestReplyId;
+      spokenCharOffsetRef.current = cleanForSpeech(latestReplyText).length;
+      activeRef.current = true;
+      setActive(true);
+      setMuted(false);
+      setPhase("listening");
+
+      const sampleRate = ctx.sampleRate;
+      const preRollMaxChunks = Math.max(2, Math.ceil((0.45 * sampleRate) / 4096));
+      const preRoll: Float32Array[] = [];
+      let recorded: Float32Array[] = [];
+      let isRecording = false;
+      let silenceSince = 0;
+      let recordStarted = 0;
+      let transcribing = false;
+
+      const sendRecording = async (chunks: Float32Array[]) => {
+        if (!activeRef.current || chunks.length === 0) return;
+        transcribing = true;
+        setPhase("thinking");
+        try {
+          const wav = encodeWav16k(chunks, sampleRate);
+          const fd = new FormData();
+          fd.append("file", wav, "live.wav");
+          const res = await fetch(apiUrl("/api/transcribe"), {
+            method: "POST",
+            body: fd,
+          });
+          if (!res.ok || !activeRef.current) {
+            if (activeRef.current) setPhase("listening");
+            return;
+          }
+          const json = (await res.json().catch(() => null)) as { text?: unknown } | null;
+          const text = typeof json?.text === "string" ? json.text.trim() : "";
+          if (text && activeRef.current) {
+            awaitingNewReplyRef.current = true;
+            onSendRef.current(text);
+          } else if (activeRef.current) {
+            setPhase("listening");
+          }
+        } catch {
+          if (activeRef.current) setPhase("listening");
+        } finally {
+          transcribing = false;
+        }
+      };
+
+      processor.onaudioprocess = (event) => {
+        if (!activeRef.current) return;
+        const input = event.inputBuffer.getChannelData(0);
+        const copy = new Float32Array(input.length);
+        copy.set(input);
+
+        let sum = 0;
+        for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i];
+        const rms = Math.sqrt(sum / copy.length);
+        const now = performance.now();
+
+        if (mutedRef.current) {
+          if (isRecording) {
+            isRecording = false;
+            recorded = [];
+          }
+          return;
+        }
+
+        // Always maintain pre-roll ring buffer so first syllables are never cut off
+        preRoll.push(copy);
+        if (preRoll.length > preRollMaxChunks) preRoll.shift();
+
+        if (busyRef.current || transcribing) return;
+
+        if (phaseRef.current === "speaking") {
+          // Barge-in: loud clear voice interrupts Anton immediately
+          if (rms > 0.085) {
+            stopPlayback();
+            setPhase("listening");
+            recorded = [...preRoll];
+            isRecording = true;
+            recordStarted = now;
+            silenceSince = 0;
+          }
+          return;
+        }
+
+        if (!isRecording) {
+          if (rms > 0.016) {
+            recorded = [...preRoll];
+            isRecording = true;
+            recordStarted = now;
+            silenceSince = 0;
+          }
+        } else {
+          recorded.push(copy);
+          if (rms > 0.013) {
+            silenceSince = 0;
+          } else if (!silenceSince) {
+            silenceSince = now;
+          }
+          const spokeEnough = now - recordStarted > 380;
+          const silentEnough = silenceSince > 0 && now - silenceSince > 700;
+          const maxReached = now - recordStarted > 25000;
+          if ((spokeEnough && silentEnough) || maxReached) {
+            const payload = recorded;
+            recorded = [];
+            isRecording = false;
+            void sendRecording(payload);
+          }
+        }
+      };
+    } catch {
+      toast.error({ title: "Mikrofon-Zugriff wurde verweigert." });
+      stop();
+    }
+  }, [latestReplyId, latestReplyText, stop, stopPlayback]);
+
+  const toggleMute = useCallback(() => {
+    setMuted((prev) => !prev);
+  }, []);
+
+  return {
+    active,
+    muted,
+    phase,
+    audioLevelRef,
+    start,
+    stop,
+    toggleMute,
+  };
+}
+
+export function LiveMatrixVoiceButton({
+  voice,
+  disabled = false,
+}: {
+  voice: LiveMatrixVoiceHandle;
+  disabled?: boolean;
+}) {
+  return (
+    <Button
+      type="button"
+      variant={voice.active ? "secondary" : "ghost"}
+      size="icon-sm"
+      className={cn(
+        "rounded-full",
+        voice.active && "bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30",
+      )}
+      disabled={disabled && !voice.active}
+      onClick={() => {
+        if (voice.active) voice.stop();
+        else void voice.start();
+      }}
+      aria-label={voice.active ? "Live-Gespräch beenden" : "Live-Gespräch starten"}
+      title={voice.active ? "Live-Gespräch beenden" : "Live-Gespräch (Matrix-Avatar)"}
+      aria-pressed={voice.active}
+    >
+      <AudioLines className="size-4" />
+    </Button>
+  );
+}
+
+/** Layout 1 header strip: glowing status + live wave + Mute/Stop buttons inside the composer. */
+export function LiveMatrixVoiceHeader({ voice }: { voice: LiveMatrixVoiceHandle }) {
+  const waveRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    if (!voice.active) return;
+    const canvas = waveRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let raf = 0;
+    let t = 0;
+    const draw = () => {
+      t += 0.04;
+      const W = canvas.width;
+      const H = canvas.height;
+      ctx.clearRect(0, 0, W, H);
+      const color = voice.muted
+        ? "#64748b"
+        : voice.phase === "thinking"
+          ? "#f59e0b"
+          : "#10b981";
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.lineCap = "round";
+      const amp = voice.muted
+        ? 1
+        : voice.phase === "speaking"
+          ? 2 + Math.min(1, voice.audioLevelRef.current * 4.2) * 6.5
+          : voice.phase === "listening"
+            ? 3.6
+            : 1.4;
+      ctx.beginPath();
+      for (let x = 0; x <= W; x += 2) {
+        const n = x / W;
+        const env = Math.sin(n * Math.PI);
+        const y = H / 2 + Math.sin(n * 11 + t * 3.4) * amp * env;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, [voice.active, voice.muted, voice.phase, voice.audioLevelRef]);
+
+  if (!voice.active) return null;
+
+  const accent = voice.muted
+    ? "#64748b"
+    : voice.phase === "thinking"
+      ? "#f59e0b"
+      : "#10b981";
+  const statusText = voice.muted
+    ? "Stummgeschaltet"
+    : voice.phase === "thinking"
+      ? "Denkt…"
+      : voice.phase === "speaking"
+        ? "Anton spricht…"
+        : "Hört zu…";
+
+  return (
+    <div className="flex items-center justify-between gap-2 pb-1">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span
+          className="size-2 shrink-0 rounded-full"
+          style={{ background: accent }}
+        />
+        <span className="truncate text-xs font-medium text-foreground">
+          {statusText}
+        </span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <canvas ref={waveRef} width={76} height={18} className="shrink-0" />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="size-6 rounded-full border"
+          onClick={voice.toggleMute}
+          aria-label={voice.muted ? "Mikrofon aktivieren" : "Stummschalten"}
+          title={voice.muted ? "Mikrofon aktivieren" : "Stummschalten"}
+        >
+          {voice.muted ? <MicOff className="size-3" /> : <Mic className="size-3" />}
+        </Button>
+        <Button
+          type="button"
+          size="icon-sm"
+          className="size-6 rounded-full text-slate-950"
+          style={{ background: accent }}
+          onClick={voice.stop}
+          aria-label="Live-Gespräch beenden"
+          title="Live-Gespräch beenden"
+        >
+          <Square className="size-2.5 fill-current" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Top glowing accent line for Layout 1 inside the composer container. */
+export function LiveMatrixTopGlow({ voice }: { voice?: LiveMatrixVoiceHandle }) {
+  if (!voice?.active) return null;
+  const accent = voice.muted
+    ? "#64748b"
+    : voice.phase === "thinking"
+      ? "#f59e0b"
+      : "#10b981";
+  return (
+    <div
+      className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px]"
+      style={{
+        backgroundImage: `linear-gradient(90deg, transparent, ${accent}, transparent)`,
+      }}
+    />
+  );
+}
+
+/** Expanded full-height inline 3D Matrix Avatar sitting on the left inside the composer (Layout 1). */
+export function LiveMatrixInlineAvatar({ voice }: { voice?: LiveMatrixVoiceHandle }) {
+  if (!voice?.active) return null;
+  return (
+    <div className="-my-1.5 -ml-1.5 flex shrink-0 items-center">
+      <MatrixVoiceAvatar
+        phase={voice.phase}
+        audioLevelRef={voice.audioLevelRef}
+        size={152}
+      />
+    </div>
+  );
+}

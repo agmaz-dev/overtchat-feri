@@ -69,6 +69,8 @@ export interface DesktopBridge {
   revealWindow?(): Promise<void>;
   /** Opens or closes the browser panel beside the chat. Absent in older apps. */
   toggleBrowser?(): Promise<void>;
+  /** Reads the start page or saves a new one. Null indicates an invalid address. */
+  browserHome?(url?: string): Promise<string | null>;
   /** Seconds since the user last touched the computer. */
   getSystemIdleSeconds?(): Promise<number>;
   /**
@@ -79,6 +81,8 @@ export interface DesktopBridge {
   signInWithProvider?(): Promise<DesktopSignInResult>;
   /** OvertChat Feri: opens an address in the browser panel beside the chat. */
   openInBrowser?(url: string): Promise<void>;
+  /** Shows generated HTML inside the isolated side-browser preview. */
+  previewHtmlInBrowser?(source: string): Promise<void>;
   /** OvertChat Feri: the Cloudflare tunnel for remote access. Off at every start. */
   tunnel?: {
     getState(): Promise<DesktopTunnelState>;

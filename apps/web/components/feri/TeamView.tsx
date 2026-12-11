@@ -12,6 +12,14 @@ import { Streamdown } from "streamdown";
 import { MESSAGE_MARKDOWN_PLUGINS } from "@/lib/chat/markdown";
 import { stripMarkdown } from "@/lib/chat/message";
 import { DictateButton, DictateError } from "@/components/chat/DictateButton";
+import {
+  LiveMatrixInlineAvatar,
+  LiveMatrixTopGlow,
+  LiveMatrixVoiceButton,
+  LiveMatrixVoiceHeader,
+  useLiveMatrixVoice,
+} from "@/components/feri/LiveMatrixVoice";
+import { useFileDropZone } from "@/components/chat/FileDropZone";
 import { MessageActionButton } from "@/components/chat/MessageActions";
 import { MiniSpeechPlayer } from "@/components/chat/MiniSpeechPlayer";
 import { authClient } from "@/lib/auth/client";
@@ -94,7 +102,6 @@ export function TeamView() {
   const [think, setThink] = useLocalStorage<Think>("feri.teamThink", "medium");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(0);
-  const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const [sending, setSending] = useState(false);
   const chat = useTeamChat(chatId);
@@ -190,8 +197,18 @@ export function TeamView() {
     }
   };
 
-  const send = async () => {
-    if (!canSend) return;
+  const fileDrop = useFileDropZone({ onFiles: (files) => void addFiles(files) });
+
+  const send = async (overrideTask?: string) => {
+    const trimmed = (overrideTask ?? task).trim();
+    const canSendNow =
+      !sending &&
+      !running &&
+      uploading === 0 &&
+      (mode === "team"
+        ? !!lead && (!!trimmed || attachments.length > 0)
+        : active.length > 0 && active.every((id) => (tasks[id] ?? "").trim() || trimmed || attachments.length > 0));
+    if (!canSendNow) return;
     const members =
       mode === "team"
         ? [{ id: lead!, role: "l" as const }, ...helpers.map((id) => ({ id, role: "h" as const }))]
@@ -201,7 +218,7 @@ export function TeamView() {
       const run = await post<TeamRun>("team/start", {
         chatId: empty ? undefined : chatId,
         mode,
-        task: task.trim(),
+        task: trimmed,
         members,
         folder: empty ? folder || undefined : undefined,
         localModel: localModel?.path,
@@ -223,6 +240,22 @@ export function TeamView() {
       setSending(false);
     }
   };
+
+  const latestFinishedRun = [...runs].reverse().find((r) => r.status !== "running");
+  const latestReplyText = latestFinishedRun
+    ? latestFinishedRun.mode === "team"
+      ? (latestFinishedRun.members.find((m) => m.role === "l")?.output ?? "")
+      : latestFinishedRun.members.map((m) => m.output).filter(Boolean).join("\n\n")
+    : "";
+  const liveVoice = useLiveMatrixVoice({
+    onSend: (text) => {
+      speech.stop();
+      void send(text);
+    },
+    busy: sending || Boolean(running),
+    latestReplyId: latestFinishedRun?.id ?? null,
+    latestReplyText,
+  });
 
   const stop = async () => {
     if (!running) return;
@@ -252,7 +285,10 @@ export function TeamView() {
         : t("feri.agents.commonTask");
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      {...fileDrop.handlers}
+    >
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-4 py-2">
         <Button variant="ghost" size="sm" onClick={() => setChatId("")} disabled={empty}>
           <Plus data-icon="inline-start" />
@@ -427,23 +463,15 @@ export function TeamView() {
         </div>
         <div
           className={cn(
-            "relative mx-auto flex w-full max-w-3xl flex-col gap-2 rounded-3xl border bg-background px-3.5 pt-3.5 pb-2.5 shadow-sm motion-colors",
-            dragging && "border-primary ring-3 ring-primary/30",
+            "relative overflow-hidden mx-auto flex w-full max-w-3xl flex-col gap-2 rounded-3xl border bg-background px-3.5 pt-3.5 pb-2.5 shadow-sm motion-colors",
+            fileDrop.active && "border-primary ring-3 ring-primary/30",
           )}
-          onDragOver={(e) => {
-            if (!e.dataTransfer.types.includes("Files")) return;
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            void addFiles(e.dataTransfer.files);
-          }}
         >
+          <LiveMatrixTopGlow voice={liveVoice} />
+          <div className={cn("flex min-w-0", liveVoice.active ? "items-stretch gap-3" : "flex-col")}>
+            <LiveMatrixInlineAvatar voice={liveVoice} />
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <LiveMatrixVoiceHeader voice={liveVoice} />
           <input
             ref={fileInput}
             type="file"
@@ -531,7 +559,8 @@ export function TeamView() {
             </button>
             </div>
             <div className="flex items-center gap-1">
-            <DictateButton dictation={dictation} disabled={sending} onBeforeStart={() => speech.stop()} />
+            <DictateButton dictation={dictation} disabled={sending || liveVoice.active} onBeforeStart={() => speech.stop()} />
+            <LiveMatrixVoiceButton voice={liveVoice} disabled={sending} />
             {running ? (
               <button
                 type="button"
@@ -552,6 +581,8 @@ export function TeamView() {
                 <ArrowUp className="size-4" />
               </button>
             )}
+            </div>
+          </div>
             </div>
           </div>
         </div>

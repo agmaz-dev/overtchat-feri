@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Brain, Check, FileText, Info, Plus, Trash2, X } from "lucide-react";
@@ -27,15 +27,46 @@ import {
   useTraining,
   useTunedModels,
 } from "@/lib/feri/client";
-import { useAutoRegister } from "@/lib/feri/useAutoRegister";
+import { LocalModelRegistration } from "@/lib/feri/LocalModelRegistration";
+import { desktopBridge } from "@/lib/desktop";
 import { GREEN, Initials, OfflineNotice, StatusPill, initialsOf } from "./parts";
 import { SectionTitle } from "./LocalModelsPanel";
 
 type Strength = "l" | "m" | "s";
 const FACTOR: Record<Strength, number> = { l: 0.5, m: 1, s: 2.25 };
 const EPOCHS: Record<Strength, number> = { l: 1, m: 3, s: 5 };
+const DEFAULT_TEACHER_EXAMPLES: Record<Strength, number> = { l: 16, m: 24, s: 36 };
 
-const gbOf = (model: LocalModel) => model.sizeBytes / 1024 ** 3;
+type LocalMemoryInfo = {
+  active: boolean;
+  percent: number;
+  usedGb: number;
+  totalGb: number;
+};
+
+function computeRamTeacherAdvice(
+  mem: LocalMemoryInfo | undefined,
+  teacherGb: number,
+  strength: Strength,
+): { recommended: number; maxSafe: number; freeGb: number | null; totalGb: number | null } {
+  if (!mem || !mem.totalGb) {
+    const base = DEFAULT_TEACHER_EXAMPLES[strength];
+    return { recommended: base, maxSafe: 36, freeGb: null, totalGb: null };
+  }
+  const freeGb = Math.max(0, Math.round((mem.totalGb - mem.usedGb) * 10) / 10);
+  // Reserve ~4.2 GB for macOS/UI + teacher weights; each 4-example batch adds ~0.28 GB MLX prompt cache.
+  const usableBudgetGb = Math.max(0.4, (mem.totalGb - 4.2) - teacherGb);
+  const rawMax = Math.floor((usableBudgetGb / 0.28) * 4);
+  const maxSafe = Math.max(8, Math.min(100, Math.floor(rawMax / 4) * 4));
+  // Scale recommended examples dynamically with system RAM (e.g. 16 GB vs 64/128 GB MacBook)
+  const tierRatio = strength === "l" ? 0.35 : strength === "m" ? 0.65 : 1.0;
+  const scaledCap = mem.totalGb >= 64 ? 100 : mem.totalGb >= 32 ? 64 : DEFAULT_TEACHER_EXAMPLES[strength];
+  const rawRec = Math.min(scaledCap, Math.round(maxSafe * tierRatio));
+  const recommended = Math.max(8, Math.min(maxSafe, Math.round(rawRec / 4) * 4));
+  return { recommended, maxSafe, freeGb, totalGb: mem.totalGb };
+}
+
+const gbOf = (model: { sizeBytes: number }) => model.sizeBytes / 1024 ** 3;
 
 function useDurationText() {
   const { t } = useTranslation();
@@ -63,8 +94,39 @@ export function FinetuningPanel() {
   const bases = (models.data?.models ?? []).filter((m) => m.format === "mlx");
   const [basePath, setBasePath] = useLocalStorage<string>("feri.tuningBase", "");
   const base = bases.find((m) => m.path === basePath) ?? bases[0];
+  const [teacherMode, setTeacherMode] = useState(false);
+  const [teacherPath, setTeacherPath] = useState("");
+  const [topic, setTopic] = useState("");
+  const teachers = [...(models.data?.models ?? []), ...(tuned.data?.models ?? []).map((model) => ({ ...model, format: "mlx" }))]
+    .filter((model) => model.path !== base?.path);
+  const teacher = teachers.find((model) => model.path === teacherPath);
+  const preparingTeacher = state?.status === "preparing";
+  const cancelling = state?.status === "discarded";
+
   const [strength, setStrength] = useState<Strength>("m");
+  const [teacherExamplesInput, setTeacherExamplesInput] = useState<string>(String(DEFAULT_TEACHER_EXAMPLES.m));
+  const [teacherExamplesCustom, setTeacherExamplesCustom] = useState(false);
   const [autoStop, setAutoStop] = useState(true);
+  const ramQuery = useQuery<LocalMemoryInfo>({
+    queryKey: ["feri", "local-memory-tuning"],
+    queryFn: async () => {
+      const res = await fetch(apiUrl("/api/feri/local-memory"), { cache: "no-store" });
+      if (!res.ok) throw new Error("ram");
+      return (await res.json()) as LocalMemoryInfo;
+    },
+    refetchInterval: 8000,
+    retry: false,
+  });
+  const ramAdvice = computeRamTeacherAdvice(
+    ramQuery.data,
+    teacher ? gbOf(teacher) : 5,
+    strength,
+  );
+  useEffect(() => {
+    if (!teacherExamplesCustom) {
+      setTeacherExamplesInput(String(ramAdvice.recommended));
+    }
+  }, [ramAdvice.recommended, teacherExamplesCustom]);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [fromChats, setFromChats] = useState(false);
   const [chatIds, setChatIds] = useState<string[]>([]);
@@ -73,8 +135,6 @@ export function FinetuningPanel() {
   const [starting, setStarting] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
-
-  useAutoRegister(useMemo(() => (tuned.data?.models ?? []).map((m) => ({ path: m.path, name: m.name })), [tuned.data]));
 
   // Finished or failed runs: tell the person once and clear the state.
   const seen = useRef<string | null>(null);
@@ -102,7 +162,9 @@ export function FinetuningPanel() {
   const minutes = base ? Math.round(gbOf(base) * 4.1) * FACTOR[strength] : 20;
   const memory = base ? `${Math.max(2, Math.round(gbOf(base) * 2.3))} GB` : "–";
   const uploads = state?.uploads ?? [];
-  const percent = state?.iters ? Math.min(100, Math.round(((state.iter ?? 0) / state.iters) * 100)) : 0;
+  const percent = preparingTeacher && state.teacherTotal
+    ? Math.round(100 * (state.teacherExamples ?? 0) / state.teacherTotal)
+    : state?.iters ? Math.min(100, Math.round(((state.iter ?? 0) / state.iters) * 100)) : 0;
   const eta = state?.etaSeconds ? duration(state.etaSeconds / 60) : null;
 
   const upload = async (files: FileList | File[]) => {
@@ -122,7 +184,8 @@ export function FinetuningPanel() {
 
   const start = async () => {
     if (!base) return;
-    if (!uploads.length && !(fromChats && chatIds.length)) {
+    if (teacherMode && (!teacher || !topic.trim())) return;
+    if (!teacherMode && !uploads.length && !(fromChats && chatIds.length)) {
       toast.warning(t("feri.tuning.needData"));
       return;
     }
@@ -139,6 +202,10 @@ export function FinetuningPanel() {
       }
       const prefix = `${base.name} · `;
       const clean = name.trim().startsWith(prefix) ? name.trim().slice(prefix.length) : name.trim();
+      const parsedExamples = Number.parseInt(teacherExamplesInput, 10);
+      const customTeacherExamples = Number.isFinite(parsedExamples)
+        ? Math.min(100, Math.max(4, parsedExamples))
+        : DEFAULT_TEACHER_EXAMPLES[strength];
       await post("training/start", {
         base: base.path,
         baseName: base.name,
@@ -148,6 +215,9 @@ export function FinetuningPanel() {
         uploads: uploads.map((u) => u.id),
         chats,
         format: "mlx",
+        ...(teacherMode && teacher
+          ? { teacher: teacher.path, teacherName: teacher.name, topic: topic.trim(), teacherExamples: customTeacherExamples }
+          : {}),
       });
       refresh("training");
       document.querySelector("[data-settings-scroll]")?.scrollTo({ top: 0, behavior: "smooth" });
@@ -173,6 +243,10 @@ export function FinetuningPanel() {
 
   const statusLine = () => {
     if (!state) return "";
+    if (state.status === "discarded") return t("feri.tuning.cancelling");
+    if (state.status === "preparing") {
+      return t("feri.tuning.teacherProgress", { current: state.teacherExamples ?? 0, total: state.teacherTotal ?? 16 });
+    }
     if (state.status === "fusing" || state.status === "stopping") return t("feri.tuning.fusing");
     if (state.status === "paused") return t("feri.tuning.paused");
     if (!state.iter) return t("feri.tuning.preparing");
@@ -184,204 +258,123 @@ export function FinetuningPanel() {
   };
 
   const stopButton = (
-    <Button variant="outline" size="sm" className="w-24" onClick={() => setAsking(true)}>
+    <Button variant="outline" size="sm" className="w-24" disabled={cancelling} onClick={() => preparingTeacher ? void stop(false) : setAsking(true)}>
       {t("feri.tuning.stop")}
     </Button>
   );
 
+  const activeTeacherLabel = state?.teacherName ?? teacher?.name ?? "Kein Lehrer gewählt";
+  const activeStudentLabel = state?.baseName ?? base?.name ?? "Kein Schüler gewählt";
+  const recentLogs = state?.recentLogs ?? [];
+  const recentExamples = state?.recentExamples ?? [];
+  const ramUsedLabel = ramQuery.data?.totalGb
+    ? `${ramQuery.data.usedGb.toFixed(1).replace(".", ",")} / ${ramQuery.data.totalGb} GB`
+    : memory;
+  const filledRamSegments = ramQuery.data?.percent
+    ? Math.max(1, Math.min(10, Math.round(ramQuery.data.percent / 10)))
+    : 5;
+
   return (
-    <SettingsPage>
+    <SettingsPage className="max-w-none space-y-6">
       <SettingsPageHeader title={t("feri.tuning.title")} description={t("feri.tuning.description")} />
+      {!desktopBridge()?.localMode && <LocalModelRegistration />}
       <OfflineNotice error={models.error ?? training.error} />
 
-      {active && state && (
-        <section className="@container space-y-3">
-          <SectionTitle title={t("feri.tuning.progressTitle")} description={t("feri.tuning.progressDescription")} />
-          <div className="space-y-3 rounded-lg border p-4">
-            <div className="flex items-center justify-between gap-3 text-sm">
-              <span className="truncate font-medium">{runningName}</span>
-              <span className="shrink-0 tabular-nums text-muted-foreground">
-                {eta ? t("feri.tuning.barRunning", { percent, eta }) : `${percent} %`}
-              </span>
+      {/* 1. UNIFIED HERO CONTROL CENTER: Progress + Teacher↔Student Flow + Loss Curve + Start/Stop */}
+      <section
+        className={`rounded-2xl border p-5 space-y-4 transition-colors ${
+          active
+            ? "border-emerald-500/35 bg-background shadow-[0_0_0_1px_rgba(34,197,94,0.08)]"
+            : "border-border bg-background"
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              className={`size-2.5 shrink-0 rounded-full ${
+                preparingTeacher
+                  ? "bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.8)] animate-pulse"
+                  : active
+                    ? "bg-emerald-500 shadow-[0_0_10px_rgba(34,197,94,0.8)] animate-pulse"
+                    : "bg-muted-foreground/40"
+              }`}
+            />
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold text-foreground">
+                {active && state
+                  ? `${runningName ?? name} — ${
+                      preparingTeacher
+                        ? "Phase 1/2: Lehrer erstellt Trainingsbeispiele…"
+                        : state.status === "paused"
+                          ? "Training pausiert"
+                          : state.status === "fusing" || state.status === "stopping"
+                            ? "Modell wird zusammengeführt…"
+                            : "Phase 2/2: LoRA-Training aktiv"
+                    }`
+                  : `Bereit zum Trainieren — ${name || "Neues Modell"}`}
+              </div>
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                {active && state
+                  ? statusLine()
+                  : `${t("feri.tuning.durationValue", { duration: t("feri.tuning.upTo", { duration: duration(minutes) }), memory })} · Alles eingestellt und startklar`}
+              </p>
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-              <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${percent}%` }} />
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-xs text-muted-foreground">{statusLine()}</span>
-              <span className="flex gap-2">
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {active && state ? (
+              <>
                 {state.status === "running" && (
-                  <Button variant="outline" size="sm" className="w-20" onClick={() => void post("training/pause").then(() => refresh("training"))}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void post("training/pause").then(() => refresh("training"))}
+                  >
                     {t("feri.tuning.pause")}
                   </Button>
                 )}
                 {state.status === "paused" && (
-                  <Button variant="outline" size="sm" className="w-20" onClick={() => void post("training/resume").then(() => refresh("training"))}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void post("training/resume").then(() => refresh("training"))}
+                  >
                     {t("feri.tuning.resume")}
                   </Button>
                 )}
-                {(state.status === "running" || state.status === "paused") && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="w-24 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                    onClick={() => setAsking(true)}
-                  >
-                    {t("feri.tuning.stop")}
-                  </Button>
-                )}
-              </span>
-            </div>
-          </div>
-        </section>
-      )}
-
-      <section className="@container space-y-3">
-        <SectionTitle title={t("feri.tuning.baseTitle")} description={t("feri.tuning.baseDescription")} />
-        <div className="divide-y divide-border/70 border-y">
-          {bases.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">{t("feri.tuning.baseEmpty")}</p>}
-          {bases.map((m) => (
-            <div key={m.path} className="flex items-center gap-3 py-3">
-              <Initials text={initialsOf(m.name)} />
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium leading-5">{m.name}</div>
-                <p className="mt-0.5 truncate font-mono text-xs leading-5 text-muted-foreground">
-                  {m.id} · {formatGb(m.sizeBytes)}
-                </p>
-              </div>
-              {base?.path === m.path ? (
-                <span className="inline-flex w-24 items-center justify-center gap-1 text-xs text-foreground">
-                  <Check className="size-3.5" />
-                  {t("feri.tuning.selected")}
-                </span>
-              ) : (
-                <Button variant="outline" size="sm" className="w-24" disabled={active} onClick={() => { setBasePath(m.path); setNameDraft(null); }}>
-                  {t("feri.tuning.select")}
-                </Button>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="@container space-y-3">
-        <SectionTitle title={t("feri.tuning.dataTitle")} description={t("feri.tuning.dataDescription")} />
-        <div
-          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => { e.preventDefault(); setDragging(false); void upload(e.dataTransfer.files); }}
-          className={`flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed px-6 py-6 text-center motion-colors ${dragging ? "border-ring bg-accent/40" : "bg-muted/20"}`}
-        >
-          <FileText className="size-5 text-muted-foreground" />
-          <span className="text-sm font-medium">{t("feri.tuning.dropTitle")}</span>
-          <span className="text-xs text-muted-foreground">{t("feri.tuning.dropHint")}</span>
-          <span className="mt-1">
-            <Button variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
-              <Plus data-icon="inline-start" />
-              {t("feri.tuning.chooseFiles")}
-            </Button>
-          </span>
-          <input
-            ref={fileInput}
-            type="file"
-            multiple
-            accept=".jsonl,.json,.txt,.md,.pdf"
-            className="hidden"
-            onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = ""; }}
-          />
-        </div>
-        {uploads.length > 0 && (
-          <div className="divide-y divide-border/70 border-y">
-            {uploads.map((u) => (
-              <div key={u.id} className="flex items-center gap-3 py-2.5">
-                <FileText className="size-4 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate text-sm">{u.name}</span>
-                <span className="text-xs text-muted-foreground">{t("feri.tuning.examples", { count: u.count })}</span>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("feri.common.delete")}
-                  onClick={() => void post("training/upload/delete", { id: u.id }).then(() => refresh("training"))}
-                >
-                  <Trash2 />
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="divide-y divide-border/70 border-y">
-          <SettingsRow title={t("feri.tuning.fromChats")} description={fromChats && chatIds.length ? t("feri.tuning.chatsPicked", { count: chatIds.length }) : t("feri.tuning.fromChatsDescription")} layout="toggle">
-            <ToggleWithLabel checked={fromChats} onChange={setFromChats} />
-          </SettingsRow>
-          {fromChats && <ChatPicker value={chatIds} onChange={setChatIds} />}
-        </div>
-      </section>
-
-      <SettingsSection title={t("feri.tuning.settingsTitle")} description={t("feri.tuning.settingsDescription")}>
-        <SettingsRow title={t("feri.tuning.name")} controlAlign="end">
-          <Input
-            value={name}
-            onChange={(e) => setNameDraft(e.target.value)}
-            placeholder={t("feri.tuning.namePlaceholder")}
-            className="w-[260px] font-mono"
-          />
-        </SettingsRow>
-        <SettingsRow title={t("feri.tuning.strength")} description={t("feri.tuning.strengthDescription")} controlAlign="end">
-          <SettingsChoiceGroup
-            label={t("feri.tuning.strength")}
-            value={strength}
-            onValueChange={(v) => setStrength(v as Strength)}
-            options={[
-              { value: "l", label: t("feri.tuning.light") },
-              { value: "m", label: t("feri.tuning.medium") },
-              { value: "s", label: t("feri.tuning.strong") },
-            ]}
-            className="w-[260px]"
-          />
-        </SettingsRow>
-        <SettingsRow title={t("feri.tuning.autoStop")} description={t("feri.tuning.autoStopDescription")} layout="toggle">
-          <ToggleWithLabel checked={autoStop} onChange={setAutoStop} />
-        </SettingsRow>
-        <SettingsRow title={t("feri.tuning.duration")} controlAlign="end">
-          <span className="text-right text-xs text-muted-foreground">
-            {t("feri.tuning.durationValue", { duration: t("feri.tuning.upTo", { duration: duration(minutes) }), memory })}
-          </span>
-        </SettingsRow>
-      </SettingsSection>
-      <div className="-mt-4 space-y-3">
-        <div className="flex items-center gap-4 pt-1">
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="h-2 overflow-hidden rounded-full bg-muted">
-              <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${active ? percent : 0}%`, background: GREEN }} />
-            </div>
-            <div className="flex justify-between gap-2 text-[11px] tabular-nums text-muted-foreground">
-              <span>{t("feri.tuning.barStart")}</span>
-              <span>{active ? (eta ? t("feri.tuning.barRunning", { percent, eta }) : `${percent} %`) : t("feri.tuning.barIdle")}</span>
-              <span>{t("feri.tuning.barEnd", { duration: duration(minutes) })}</span>
-            </div>
-          </div>
-          <span className="shrink-0">
-            {active ? (
-              stopButton
+                {stopButton}
+              </>
             ) : (
-              <Button size="sm" disabled={!base || starting} onClick={() => void start()}>
+              <Button
+                size="sm"
+                className="bg-emerald-500 text-emerald-950 font-semibold hover:bg-emerald-400"
+                disabled={!base || starting || (teacherMode && (!teacher || !topic.trim()))}
+                onClick={() => void start()}
+              >
                 <Brain data-icon="inline-start" />
                 {t("feri.tuning.start")}
               </Button>
             )}
-          </span>
+          </div>
         </div>
+
+        {/* Stop / Keep Confirmation Banner (right inside the hero!) */}
         {asking && active && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/20 px-4 py-3">
             <div className="min-w-0">
               <div className="text-sm font-medium">{t("feri.tuning.stopTitle")}</div>
               <p className="text-xs text-muted-foreground">{t("feri.tuning.stopDescription", { percent })}</p>
             </div>
             <div className="flex gap-2">
-              <Button variant="outline" size="sm" className="w-[104px]" onClick={() => setAsking(false)}>
+              <Button variant="outline" size="sm" onClick={() => setAsking(false)}>
                 {t("feri.tuning.keepRunning")}
               </Button>
-              <Button variant="ghost" size="sm" className="w-24 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onClick={() => void stop(false)}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => void stop(false)}
+              >
                 {t("feri.tuning.discard")}
               </Button>
               <Button size="sm" onClick={() => void stop(true)}>
@@ -390,6 +383,429 @@ export function FinetuningPanel() {
             </div>
           </div>
         )}
+
+        {/* Teacher <-> Student Live Data Flow Strip */}
+        <div className="grid grid-cols-1 items-center gap-3 rounded-xl border border-border bg-muted/15 px-4 py-3 @2xl:grid-cols-[minmax(160px,1fr)_1.8fr_minmax(160px,1fr)]">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-xs font-bold text-emerald-400">
+              L
+            </div>
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                {teacherMode || state?.teacherName ? "Lehrermodell" : "Datenquelle"}
+              </div>
+              <div className="truncate text-xs font-semibold text-foreground">
+                {teacherMode || state?.teacherName
+                  ? activeTeacherLabel
+                  : uploads.length > 0
+                    ? `${uploads.length} Datei(en)`
+                    : fromChats && chatIds.length > 0
+                      ? `${chatIds.length} Chat(s)`
+                      : "Dateien / Chats"}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col items-center gap-1.5">
+            <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  preparingTeacher
+                    ? "bg-blue-500 animate-pulse"
+                    : active
+                      ? "bg-emerald-500 animate-pulse"
+                      : "bg-muted-foreground/25"
+                }`}
+                style={{ width: active ? `${Math.max(12, percent)}%` : "100%" }}
+              />
+            </div>
+            <div className="truncate font-mono text-[11px] text-muted-foreground">
+              {preparingTeacher
+                ? `Datenfluss: ${state?.teacherExamples ?? 0} / ${state?.teacherTotal ?? 16} Beispiele → JSONL`
+                : active
+                  ? `LoRA-Training: Schritt ${state?.iter ?? 0} / ${state?.iters ?? 0}${last != null ? ` · Loss ${fmt(last)}` : ""}`
+                  : "Lehrer / Dokumente → Trainingsdaten → Schüler-LoRA"}
+            </div>
+          </div>
+
+          <div className="flex min-w-0 items-center justify-start gap-2.5 @2xl:justify-end">
+            <div className="min-w-0 @2xl:text-right">
+              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Schülermodell</div>
+              <div className="truncate text-xs font-semibold text-foreground">{activeStudentLabel}</div>
+            </div>
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-xs font-bold text-emerald-400">
+              S
+            </div>
+          </div>
+        </div>
+
+        {/* Progress + Loss Curve & Live Learning Feed Side-by-Side */}
+        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-[1.35fr_1fr]">
+          <div className="flex flex-col gap-3 rounded-xl border border-border bg-muted/15 p-4">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold tabular-nums text-foreground">
+                {active
+                  ? preparingTeacher
+                    ? `Lehrer-Beispiele: ${state?.teacherExamples ?? 0} / ${state?.teacherTotal ?? 16} (${percent} %)`
+                    : `Fortschritt: ${percent} % (${state?.iter ?? 0} / ${state?.iters ?? 0} Schritte)`
+                  : "Fortschritt: 0 % (Bereit)"}
+              </span>
+              <span className="tabular-nums text-muted-foreground">
+                {active
+                  ? eta
+                    ? `Restdauer: ${eta}`
+                    : `${percent} %`
+                  : t("feri.tuning.barEnd", { duration: duration(minutes) })}
+              </span>
+            </div>
+
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full transition-[width] duration-500"
+                style={{
+                  width: `${active ? percent : 0}%`,
+                  background: preparingTeacher ? "#3b82f6" : GREEN,
+                }}
+              />
+            </div>
+
+            {/* Live SVG Loss Curve */}
+            <LossCurve valLosses={valLosses} />
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="rounded-lg border border-border bg-background px-3 py-2">
+                <div className="text-[10.5px] text-muted-foreground">Prüfwert (Loss)</div>
+                <div className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-emerald-400">
+                  {first != null && last != null
+                    ? `${fmt(first)} → ${fmt(last)}`
+                    : state?.trainLoss != null
+                      ? fmt(state.trainLoss)
+                      : "–"}
+                </div>
+              </div>
+              <div className="rounded-lg border border-border bg-background px-3 py-2">
+                <div className="text-[10.5px] text-muted-foreground">Tempo</div>
+                <div className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-foreground">
+                  {state?.tokPerSec ? `${state.tokPerSec} tok/s` : "–"}
+                </div>
+              </div>
+              <div className="rounded-lg border border-border bg-background px-3 py-2">
+                <div className="text-[10.5px] text-muted-foreground">RAM-Auslastung</div>
+                <div className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-foreground">
+                  {ramUsedLabel}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Live Learning Log & Teacher Examples Feed */}
+          <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-muted/15 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-foreground">Live-Lernprotokoll &amp; Beispiele</span>
+              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-400">
+                {active ? "Live" : "Bereit"}
+              </span>
+            </div>
+            <div className="flex max-h-40 flex-1 flex-col gap-1.5 overflow-y-auto font-mono text-[11px]">
+              {recentLogs.length > 0 ? (
+                [...recentLogs].reverse().map((entry, idx) => (
+                  <div
+                    key={`log-${idx}`}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-foreground"
+                  >
+                    <span className="truncate">{entry}</span>
+                  </div>
+                ))
+              ) : recentExamples.length > 0 ? (
+                [...recentExamples].reverse().map((q, idx) => (
+                  <div
+                    key={`ex-${idx}`}
+                    className="flex items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-foreground"
+                  >
+                    <span className="shrink-0 font-semibold text-emerald-400">
+                      [#{recentExamples.length - idx}]
+                    </span>
+                    <span className="truncate">{q}</span>
+                  </div>
+                ))
+              ) : (
+                <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-border bg-background/50 p-4 text-center text-xs text-muted-foreground">
+                  Sobald das Training startet, siehst du hier live jedes erzeugte Lehrer-Beispiel und jeden LoRA-Lernschritt mit Loss-Wert.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. SPACIOUS TWO-COLUMN CONFIGURATION (Native App Background Colors) */}
+      <div className="grid grid-cols-1 gap-5 @3xl:grid-cols-2">
+        {/* Left Card: Models & Training Data */}
+        <section className="flex flex-col gap-4 rounded-2xl border border-border bg-background p-5">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">Modelle &amp; Trainingsdaten</h2>
+              <p className="text-xs text-muted-foreground">Lehrer, Schüler und Dokumente kompakt auswählen</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">{t("feri.tuning.teacherMode")}</span>
+              <Switch
+                aria-label={t("feri.tuning.teacherMode")}
+                checked={teacherMode}
+                onCheckedChange={setTeacherMode}
+                disabled={active || starting}
+              />
+            </div>
+          </div>
+
+          <div className={`grid grid-cols-1 gap-3 ${teacherMode ? "@lg:grid-cols-2" : ""}`}>
+            {teacherMode && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">{t("feri.tuning.teacher")}</label>
+                <select
+                  aria-label={t("feri.tuning.teacher")}
+                  className="h-10 w-full rounded-lg border border-border bg-muted/15 px-3 text-sm text-foreground outline-none focus:border-emerald-500"
+                  value={teacher?.path ?? ""}
+                  onChange={(e) => setTeacherPath(e.target.value)}
+                  disabled={active || starting}
+                >
+                  <option value="">{t("feri.tuning.teacherPlaceholder")}</option>
+                  {teachers.map((model) => (
+                    <option key={model.path} value={model.path}>
+                      {model.name} · {formatGb(model.sizeBytes)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                {t(teacherMode ? "feri.tuning.studentTitle" : "feri.tuning.baseTitle")}
+              </label>
+              <select
+                aria-label={t(teacherMode ? "feri.tuning.studentTitle" : "feri.tuning.baseTitle")}
+                className="h-10 w-full rounded-lg border border-border bg-muted/15 px-3 text-sm text-foreground outline-none focus:border-emerald-500"
+                value={base?.path ?? ""}
+                onChange={(e) => {
+                  setBasePath(e.target.value);
+                  setNameDraft(null);
+                }}
+                disabled={active || starting || bases.length === 0}
+              >
+                {bases.length === 0 && <option value="">{t("feri.tuning.baseEmpty")}</option>}
+                {bases.map((m) => (
+                  <option key={m.path} value={m.path}>
+                    {m.name} · {formatGb(m.sizeBytes)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {teacherMode && (
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">{t("feri.tuning.topic")}</label>
+              <Input
+                aria-label={t("feri.tuning.topic")}
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                placeholder={t("feri.tuning.topicPlaceholder")}
+                maxLength={2000}
+                disabled={active || starting}
+              />
+            </div>
+          )}
+
+          {/* Compact Dropzone */}
+          <div
+            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); void upload(e.dataTransfer.files); }}
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed px-4 py-3.5 transition-colors ${
+              dragging ? "border-emerald-500 bg-emerald-500/10" : "border-border bg-muted/15"
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <FileText className="size-4 shrink-0 text-muted-foreground" />
+              <div className="min-w-0">
+                <div className="truncate text-xs font-medium text-foreground">{t("feri.tuning.dropTitle")}</div>
+                <div className="truncate text-[11px] text-muted-foreground">{t("feri.tuning.dropHint")}</div>
+              </div>
+            </div>
+            <Button variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
+              <Plus data-icon="inline-start" />
+              {t("feri.tuning.chooseFiles")}
+            </Button>
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              accept=".jsonl,.json,.txt,.md,.pdf"
+              className="hidden"
+              onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = ""; }}
+            />
+          </div>
+
+          {uploads.length > 0 && (
+            <div className="divide-y divide-border/70 rounded-lg border border-border">
+              {uploads.map((u) => (
+                <div key={u.id} className="flex items-center gap-3 px-3 py-2">
+                  <FileText className="size-3.5 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate text-xs">{u.name}</span>
+                  <span className="text-[11px] text-muted-foreground">{t("feri.tuning.examples", { count: u.count })}</span>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("feri.common.delete")}
+                    onClick={() => void post("training/upload/delete", { id: u.id }).then(() => refresh("training"))}
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="rounded-xl border border-border bg-muted/10 px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-foreground">{t("feri.tuning.fromChats")}</div>
+                <div className="truncate text-[11px] text-muted-foreground">
+                  {fromChats && chatIds.length ? t("feri.tuning.chatsPicked", { count: chatIds.length }) : t("feri.tuning.fromChatsDescription")}
+                </div>
+              </div>
+              <ToggleWithLabel checked={fromChats} onChange={setFromChats} />
+            </div>
+            {fromChats && <ChatPicker value={chatIds} onChange={setChatIds} />}
+          </div>
+        </section>
+
+        {/* Right Card: Strength, Custom Examples & Live RAM Advisor */}
+        <section className="flex flex-col gap-4 rounded-2xl border border-border bg-background p-5">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">Stärke &amp; Speicher-Empfehlung</h2>
+              <p className="text-xs text-muted-foreground">Automatische RAM-Prüfung passend zu deinem Mac</p>
+            </div>
+            {ramAdvice.freeGb != null && ramAdvice.totalGb != null && (
+              <span className="rounded-full border border-border bg-muted/20 px-2.5 py-1 font-mono text-[11px] tabular-nums text-muted-foreground">
+                Frei: {ramAdvice.freeGb.toFixed(1).replace(".", ",")} / {ramAdvice.totalGb} GB
+              </span>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-muted-foreground">{t("feri.tuning.strength")}</label>
+            <SettingsChoiceGroup
+              label={t("feri.tuning.strength")}
+              value={strength}
+              onValueChange={(v) => {
+                const next = v as Strength;
+                setStrength(next);
+                setTeacherExamplesCustom(false);
+              }}
+              options={[
+                { value: "l", label: t("feri.tuning.light") },
+                { value: "m", label: t("feri.tuning.medium") },
+                { value: "s", label: t("feri.tuning.strong") },
+              ]}
+              className="w-full"
+            />
+          </div>
+
+          {teacherMode && (
+            <div className="space-y-2.5 rounded-xl border border-border bg-muted/15 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-foreground">Lehrer-Beispiele</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Empfohlen: {ramAdvice.recommended} · Sicher bis max. {ramAdvice.maxSafe}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {teacherExamplesInput !== String(ramAdvice.recommended) && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 px-2 text-xs text-muted-foreground"
+                      disabled={active || starting}
+                      onClick={() => {
+                        setTeacherExamplesCustom(false);
+                        setTeacherExamplesInput(String(ramAdvice.recommended));
+                      }}
+                    >
+                      Empfohlen ({ramAdvice.recommended})
+                    </Button>
+                  )}
+                  <Input
+                    aria-label="Lehrer-Beispiele"
+                    type="number"
+                    min={4}
+                    max={100}
+                    step={4}
+                    value={teacherExamplesInput}
+                    onChange={(e) => {
+                      setTeacherExamplesCustom(true);
+                      setTeacherExamplesInput(e.target.value);
+                    }}
+                    onBlur={() => {
+                      const n = Number.parseInt(teacherExamplesInput, 10);
+                      setTeacherExamplesInput(
+                        String(Number.isFinite(n) ? Math.min(100, Math.max(4, n)) : ramAdvice.recommended),
+                      );
+                    }}
+                    disabled={active || starting}
+                    className="h-9 w-[92px] text-right font-mono tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {/* 10-Segment RAM Health Bar */}
+              <div className="grid grid-cols-10 gap-1" aria-hidden="true">
+                {Array.from({ length: 10 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className={`h-1.5 rounded-sm ${
+                      idx < filledRamSegments
+                        ? idx >= 8
+                          ? "bg-red-500"
+                          : idx >= 6
+                            ? "bg-amber-500"
+                            : "bg-emerald-500"
+                        : "bg-muted"
+                    }`}
+                  />
+                ))}
+              </div>
+
+              {Number.parseInt(teacherExamplesInput, 10) > ramAdvice.maxSafe && (
+                <p className="text-[11px] text-amber-500">
+                  Über RAM-Empfehlung ({ramAdvice.maxSafe}) – fertige Beispiele werden bei Speicherengpass automatisch gerettet
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-muted-foreground">{t("feri.tuning.name")}</label>
+            <Input
+              value={name}
+              onChange={(e) => setNameDraft(e.target.value)}
+              placeholder={t("feri.tuning.namePlaceholder")}
+              className="font-mono"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/10 px-3.5 py-2.5">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-foreground">{t("feri.tuning.autoStop")}</div>
+              <div className="truncate text-[11px] text-muted-foreground">{t("feri.tuning.autoStopDescription")}</div>
+            </div>
+            <ToggleWithLabel checked={autoStop} onChange={setAutoStop} />
+          </div>
+        </section>
       </div>
 
       <CompareSection tuned={tuned.data?.models ?? []} />
@@ -398,6 +814,55 @@ export function FinetuningPanel() {
 
       <InfoButton open={infoOpen} onToggle={() => setInfoOpen((v) => !v)} />
     </SettingsPage>
+  );
+}
+
+function LossCurve({ valLosses }: { valLosses: [number, number][] }) {
+  if (valLosses.length === 0) {
+    return (
+      <div className="flex h-[54px] items-center justify-center rounded-lg border border-dashed border-border/70 bg-background/40 text-[11px] text-muted-foreground">
+        Loss-Kurve erscheint automatisch ab dem ersten Prüfschritt
+      </div>
+    );
+  }
+  const values = valLosses.map(([, v]) => v);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = Math.max(0.01, max - min);
+  const width = 360;
+  const height = 54;
+  const padX = 12;
+  const padY = 8;
+  const points = valLosses.map(([, v], idx) => {
+    const x =
+      valLosses.length === 1
+        ? width / 2
+        : padX + (idx / (valLosses.length - 1)) * (width - padX * 2);
+    const y = padY + ((max - v) / span) * (height - padY * 2);
+    return { x, y, v };
+  });
+  const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+  const areaPath =
+    points.length > 1
+      ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${height} L ${points[0].x.toFixed(1)} ${height} Z`
+      : "";
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} className="h-[54px] w-full rounded-lg bg-background/60">
+      {areaPath && <path d={areaPath} fill="rgba(34,197,94,0.14)" />}
+      {points.length > 1 && (
+        <path d={linePath} fill="none" stroke="#4ade80" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      )}
+      {points.map((p, idx) => (
+        <circle
+          key={idx}
+          cx={p.x}
+          cy={p.y}
+          r={idx === points.length - 1 ? 3.8 : 2.8}
+          fill={idx === 0 ? "#f59e0b" : "#4ade80"}
+        />
+      ))}
+    </svg>
   );
 }
 
@@ -534,9 +999,16 @@ function TunedList({ models, onChanged }: { models: TunedModel[]; onChanged: () 
 
   const remove = async (model: TunedModel) => {
     if (!window.confirm(t("feri.tuning.deleteConfirm", { name: model.name }))) return;
-    await post("models/delete", { path: model.path }).catch(() => undefined);
-    await unregisterLocalModel(model.path);
-    onChanged();
+    try {
+      await post("models/delete", { path: model.path });
+      onChanged();
+      if (!desktopBridge()?.localMode) {
+        await unregisterLocalModel(model.path);
+        onChanged();
+      }
+    } catch (error) {
+      toast.error(t("feri.common.error", { message: (error as Error).message }));
+    }
   };
 
   const chooseFolder = async () => {

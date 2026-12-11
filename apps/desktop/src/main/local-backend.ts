@@ -36,6 +36,7 @@ export async function startLocalBackend(userData: string): Promise<void> {
       OVERTCHAT_DESKTOP_LOCAL: "1",
       OVERTCHAT_DESKTOP_BOOTSTRAP: bootstrap,
       FERI_LOCAL_AI_TOKEN_FILE: path.join(os.homedir(), ".local/share/overtchat/local-ai/token"),
+      FERI_MAC_TOOLS_TOKEN_FILE: path.join(os.homedir(), ".local/share/overtchat/mac-tools/token"),
     },
   });
   backend = child;

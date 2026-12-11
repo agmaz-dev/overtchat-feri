@@ -1,16 +1,35 @@
 // OvertChat Feri: a browser panel on the right side of the main window. Links
 // from the chat open here, and the Mac tools MCP server asks for pages by
 // writing their address to `browser-open` in its folder.
+import { htmlPreviewDocument, MAX_PREVIEW_LENGTH } from "@overtchat/shared";
 import { app, shell, WebContentsView, type BrowserWindow } from "electron";
 import { existsSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { attachContextMenu } from "./context-menu";
+import { getBrowserHome } from "./settings";
+
 const BAR_HEIGHT = 48;
+const HANDLE_WIDTH = 8;
 const TOOLS_DIR = path.join(os.homedir(), ".local", "share", "overtchat", "mac-tools");
 const REQUEST = path.join(TOOLS_DIR, "browser-open");
 /** Tells the MCP server that this app shows pages itself. */
 const MARKER = path.join(TOOLS_DIR, "browser-panel");
+
+const HANDLE_HTML = `<!doctype html><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;overflow:hidden;background:transparent;cursor:col-resize;user-select:none}
+#g{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+#l{width:2px;height:100%;background:rgba(128,128,128,0.28);transition:background .15s,width .15s}
+#g:hover #l,#g.a #l{width:4px;background:rgba(16,185,129,0.85)}
+</style><div id="g" title="Ziehen zum Anpassen (Doppelklick zum Zurücksetzen)"><div id="l"></div></div><script>
+const g=document.getElementById("g");let active=false,raf=0,lastX=0;
+g.addEventListener("pointerdown",e=>{active=true;g.classList.add("a");g.setPointerCapture(e.pointerId);console.log("FERI_DRAG_START:"+e.screenX);});
+g.addEventListener("pointermove",e=>{if(!active)return;lastX=e.screenX;if(!raf)raf=requestAnimationFrame(()=>{raf=0;console.log("FERI_DRAG:"+lastX);});});
+const end=()=>{if(!active)return;active=false;g.classList.remove("a");};
+g.addEventListener("pointerup",end);g.addEventListener("pointercancel",end);
+g.addEventListener("dblclick",()=>console.log("FERI_DRAG_RESET"));
+</script>`;
 
 const BAR_HTML = `<!doctype html><meta charset="utf-8"><style>
 :root{color-scheme:light dark}
@@ -30,16 +49,20 @@ interface Panel {
   win: BrowserWindow;
   bar: WebContentsView;
   page: WebContentsView;
+  handle: WebContentsView;
   cssKey: string | null;
+  preview: boolean;
   layout: () => void;
 }
 
 let panel: Panel | null = null;
+let panelRatio = 0.46;
 
 const secure = { sandbox: true, contextIsolation: true, nodeIntegration: false } as const;
 
 function panelWidth(win: BrowserWindow): number {
-  return Math.round(win.getContentBounds().width * 0.46);
+  const total = win.getContentBounds().width;
+  return Math.max(240, Math.min(total - 280, Math.round(total * panelRatio)));
 }
 
 /** Narrows the chat so the panel sits beside it instead of covering it. */
@@ -67,8 +90,10 @@ function close(): void {
   panel = null;
   if (current.win.isDestroyed()) return;
   current.win.off("resize", current.layout);
+  current.win.contentView.removeChildView(current.handle);
   current.win.contentView.removeChildView(current.bar);
   current.win.contentView.removeChildView(current.page);
+  current.handle.webContents.close();
   current.bar.webContents.close();
   current.page.webContents.close();
   if (current.cssKey) void current.win.webContents.removeInsertedCSS(current.cssKey).catch(() => undefined);
@@ -88,18 +113,48 @@ function barCommand(current: Panel, url: URL): void {
     const typed = (url.searchParams.get("u") ?? "").trim();
     if (!typed) return;
     const address = /^https?:\/\//i.test(typed) ? typed : `https://${typed}`;
-    void contents.loadURL(address).catch(() => undefined);
+    showInSideBrowser(current.win, address);
   }
 }
 
-function create(win: BrowserWindow): Panel {
+function create(win: BrowserWindow, preview = false): Panel {
   const bar = new WebContentsView({ webPreferences: { ...secure, partition: "feri-bar" } });
+  const handle = new WebContentsView({ webPreferences: { ...secure, partition: "feri-handle" } });
+  handle.setBackgroundColor("#00000000");
   // Its own session: pages never see the sign-in for the OvertChat server.
-  const page = new WebContentsView({ webPreferences: { ...secure, partition: "persist:feri-browser" } });
-  page.setBackgroundColor("#ffffff");
+  const page = new WebContentsView({
+    webPreferences: { ...secure, partition: preview ? "feri-html-preview" : "persist:feri-browser" },
+  });
+  for (const { webContents } of [bar, page]) {
+    attachContextMenu(webContents);
+    webContents.on("before-input-event", (event, input) => {
+      if (process.platform !== "darwin" || input.type !== "keyDown" ||
+          !input.meta || input.control || input.alt || input.shift) return;
+      const key = input.key.toLowerCase();
+      if (key !== "c" && key !== "v" && key !== "x" && key !== "a") return;
+      event.preventDefault();
+      switch (key) {
+        case "c": webContents.copy(); break;
+        case "v": webContents.paste(); break;
+        case "x": webContents.cut(); break;
+        case "a": webContents.selectAll(); break;
+      }
+    });
+  }
+  page.setBackgroundColor(preview ? "#0f1419" : "#ffffff");
   page.webContents.session.setPermissionRequestHandler((_contents, _permission, done) => done(false));
+  if (preview) {
+    // The preview has no browser cookies and cannot make network requests,
+    // including navigation from inside its sandboxed frame.
+    page.webContents.session.webRequest.onBeforeRequest(({ url }, callback) => {
+      callback({ cancel: !/^(data:|blob:|about:srcdoc$)/.test(url) });
+    });
+    page.webContents.on("will-frame-navigate", (event) => {
+      if (event.url !== "about:srcdoc") event.preventDefault();
+    });
+  }
   page.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) void page.webContents.loadURL(url).catch(() => undefined);
+    if (!preview && /^https?:/.test(url)) void page.webContents.loadURL(url).catch(() => undefined);
     return { action: "deny" };
   });
 
@@ -107,23 +162,52 @@ function create(win: BrowserWindow): Panel {
     win,
     bar,
     page,
+    handle,
     cssKey: null,
+    preview,
     layout: () => {
       const { width, height } = win.getContentBounds();
       const w = panelWidth(win);
+      handle.setBounds({ x: width - w - Math.floor(HANDLE_WIDTH / 2), y: 0, width: HANDLE_WIDTH, height });
       bar.setBounds({ x: width - w, y: 0, width: w, height: BAR_HEIGHT });
       page.setBounds({ x: width - w, y: BAR_HEIGHT, width: w, height: height - BAR_HEIGHT });
       void narrowChat(current);
     },
   };
 
+  let dragStartX = 0;
+  let dragStartRatio = panelRatio;
+  handle.webContents.on("console-message", (event) => {
+    const msg = event.message;
+    if (msg === "FERI_DRAG_RESET") {
+      panelRatio = 0.46;
+      current.layout();
+      return;
+    }
+    if (msg.startsWith("FERI_DRAG_START:")) {
+      dragStartX = Number(msg.slice("FERI_DRAG_START:".length));
+      dragStartRatio = panelRatio;
+      return;
+    }
+    if (msg.startsWith("FERI_DRAG:")) {
+      const sx = Number(msg.slice("FERI_DRAG:".length));
+      const total = win.getContentBounds().width;
+      if (!Number.isFinite(sx) || total <= 0) return;
+      panelRatio = Math.max(0.24, Math.min(0.76, dragStartRatio + (dragStartX - sx) / total));
+      current.layout();
+    }
+  });
+  void handle.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(HANDLE_HTML)}`);
+
   bar.webContents.on("will-navigate", (event, url) => {
     event.preventDefault();
     if (url.startsWith("feri:")) barCommand(current, new URL(url));
   });
   const showAddress = () => {
-    const address = JSON.stringify(page.webContents.getURL());
-    void bar.webContents.executeJavaScript(`document.getElementById("u").value=${address}`).catch(() => undefined);
+    const address = JSON.stringify(preview ? "" : page.webContents.getURL());
+    void bar.webContents.executeJavaScript(
+      `document.getElementById("u").value=${address};document.getElementById("u").placeholder=${JSON.stringify(preview ? "HTML-Vorschau" : "")}`,
+    ).catch(() => undefined);
   };
   page.webContents.on("did-navigate", showAddress);
   page.webContents.on("did-navigate-in-page", showAddress);
@@ -132,6 +216,7 @@ function create(win: BrowserWindow): Panel {
 
   win.contentView.addChildView(bar);
   win.contentView.addChildView(page);
+  win.contentView.addChildView(handle);
   win.on("resize", current.layout);
   win.webContents.once("did-navigate", close);
   win.once("closed", () => {
@@ -144,15 +229,29 @@ function create(win: BrowserWindow): Panel {
 /** Opens the panel with a start page, or closes it when it is open. */
 export function toggleSideBrowser(win: BrowserWindow): void {
   if (panel) close();
-  else showInSideBrowser(win, "https://duckduckgo.com/");
+  else showInSideBrowser(win, getBrowserHome());
 }
 
 /** Opens an http(s) or local page in the panel of this window. */
 export function showInSideBrowser(win: BrowserWindow, url: string): void {
   if (!/^(https?|file):/i.test(url)) return;
-  if (panel && panel.win !== win) close();
+  if (panel && (panel.win !== win || panel.preview)) close();
   panel ??= create(win);
   void panel.page.webContents.loadURL(url).catch(() => undefined);
+}
+
+export async function showHtmlInSideBrowser(win: BrowserWindow, source: unknown): Promise<void> {
+  if (typeof source !== "string" || source.length > MAX_PREVIEW_LENGTH) {
+    throw new Error("Invalid HTML preview");
+  }
+  if (panel && (panel.win !== win || !panel.preview)) close();
+  panel ??= create(win, true);
+
+  const document = htmlPreviewDocument(source)
+    .replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const frame = '<!doctype html><meta charset="utf-8"><style>body{margin:0}iframe{display:block;width:100vw;height:100vh;border:0}</style>' +
+    `<iframe title="HTML" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${document}"></iframe>`;
+  await panel.page.webContents.loadURL(`data:text/html;base64,${Buffer.from(frame).toString("base64")}`);
 }
 
 /** Shows the pages the Mac tools server asks for. */

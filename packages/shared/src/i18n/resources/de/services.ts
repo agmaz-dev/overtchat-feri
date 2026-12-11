@@ -1,6 +1,14 @@
 import type { Translation } from "../../catalog";
 
 export const services: Translation["services"] = {
+  browserHome: {
+    title: "Seitenbrowser",
+    label: "Startseite",
+    description: "Diese Adresse öffnet sich über die Browser-Schaltfläche. Leer lassen, um Google zu verwenden.",
+    saved: "Startseite gespeichert.",
+    invalid: "Gib eine gültige Webadresse ein.",
+    error: "Die Startseite konnte nicht geladen oder gespeichert werden.",
+  },
   page: {
     title: "Dienste",
     description:

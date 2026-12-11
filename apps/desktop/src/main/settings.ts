@@ -20,10 +20,13 @@ interface Settings {
   sessionToken: string | null;
   window: WindowBounds | null;
   zoomLevel: number;
+  browserHome: string;
   colorScheme: ColorScheme | null;
   /** The interface language last reported by the UI, for menus and dialogs. */
   language: string | null;
 }
+
+const DEFAULT_BROWSER_HOME = "https://www.google.com/";
 
 const DEFAULTS: Settings = {
   serverOrigin: null,
@@ -31,6 +34,7 @@ const DEFAULTS: Settings = {
   sessionToken: null,
   window: null,
   zoomLevel: 0,
+  browserHome: DEFAULT_BROWSER_HOME,
   colorScheme: null,
   language: null,
 };
@@ -179,4 +183,28 @@ export function setLanguage(language: string): void {
 
 export function setColorScheme(colorScheme: ColorScheme): void {
   if (settings.colorScheme !== colorScheme) update({ colorScheme });
+}
+
+function normalizeBrowserHome(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const input = value.trim();
+  if (!input) return DEFAULT_BROWSER_HOME;
+  if (input.length > 2048 || /[\s\\]/.test(input)) return null;
+  try {
+    const url = new URL(input.includes("://") ? input : "https://" + input);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+export function getBrowserHome(): string {
+  return normalizeBrowserHome(settings.browserHome) ?? DEFAULT_BROWSER_HOME;
+}
+
+export function setBrowserHome(value: unknown): string | null {
+  const browserHome = normalizeBrowserHome(value);
+  if (browserHome !== null) update({ browserHome });
+  return browserHome;
 }

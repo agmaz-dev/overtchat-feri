@@ -1,10 +1,13 @@
+import fs from "node:fs";
 import { auth } from "@/lib/auth/server";
 import {
   createModelConfig,
+  deleteModelConfig,
   listModelConfigs,
   toAdminModelConfig,
   type ModelConfigRow,
 } from "@/lib/db/modelConfigs";
+import { isLocalAiModel } from "@/lib/feri/local-ai";
 import { adminModelConfigForClient } from "@/lib/model-config/legacy-clients";
 import {
   ModelConfigSchema,
@@ -53,7 +56,15 @@ export async function GET(req: Request) {
 
   const url = new URL(req.url);
   const wantAdmin = url.searchParams.get("admin") === "1";
-  const rows = await listModelConfigs();
+  const rawRows = await listModelConfigs();
+  const rows: ModelConfigRow[] = [];
+  for (const row of rawRows) {
+    if (isLocalAiModel(row.baseUrl) && row.model.startsWith("/") && !fs.existsSync(row.model)) {
+      await deleteModelConfig(row.id).catch(() => undefined);
+      continue;
+    }
+    rows.push(row);
+  }
 
   if (wantAdmin) {
     if (session.user.role !== "admin") {

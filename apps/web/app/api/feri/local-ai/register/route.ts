@@ -1,8 +1,22 @@
+import fs from "node:fs";
 import { z } from "zod";
 import { requireFeriAdmin } from "@/lib/feri/auth";
 import { isLocalAiModel, localAiConnection } from "@/lib/feri/local-ai";
 import { createModelConfig, deleteModelConfig, listModelConfigs } from "@/lib/db/modelConfigs";
 import { ModelConfigSchema } from "@/lib/model-config/schema";
+
+async function listActiveModelConfigs() {
+  const rows = await listModelConfigs();
+  const kept = [];
+  for (const row of rows) {
+    if (isLocalAiModel(row.baseUrl) && row.model.startsWith("/") && !fs.existsSync(row.model)) {
+      await deleteModelConfig(row.id).catch(() => undefined);
+      continue;
+    }
+    kept.push(row);
+  }
+  return kept;
+}
 
 const Body = z.object({
   path: z.string().min(1),
@@ -15,7 +29,7 @@ const Body = z.object({
 export async function GET(req: Request) {
   const guard = await requireFeriAdmin(req);
   if ("error" in guard) return guard.error;
-  const rows = await listModelConfigs();
+  const rows = await listActiveModelConfigs();
   return Response.json({
     registered: rows.filter((row) => isLocalAiModel(row.baseUrl)).map((row) => ({ id: row.id, path: row.model, label: row.label })),
   });
