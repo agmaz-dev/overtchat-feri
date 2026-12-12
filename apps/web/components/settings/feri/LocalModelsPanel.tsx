@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { SettingsChoiceGroup } from "@/components/settings/SettingsChoiceGroup";
-import { SettingsPage, SettingsPageHeader, SettingsRow, SettingsSection } from "@/components/settings/SettingsRows";
+import { SettingsPage, SettingsPageHeader, SettingsSection } from "@/components/settings/SettingsRows";
 import { useLocalStorage } from "@/lib/useLocalStorage";
 import { apiUrl } from "@/lib/api-url";
 import {
@@ -75,71 +75,73 @@ export function LocalModelsPanel() {
   const [mode, setMode] = useState<"search" | "browser">("search");
   const [linkOpen, setLinkOpen] = useState(false);
   const [link, setLink] = useState("");
-  const [maxTokensInput, setMaxTokensInput] = useState("8192");
-  const [tempInput, setTempInput] = useState("0.7");
+  const [maxTokensDraft, setMaxTokensDraft] = useState<number | null>(null);
+  const [tempDraft, setTempDraft] = useState<number | null>(null);
   const [savingTokens, setSavingTokens] = useState(false);
   const ai = system.data?.aiMemoryGb;
   const currentMaxTokens = system.data?.maxTokens ?? 8192;
   const currentContextLength = system.data?.contextLength ?? 0;
   const currentTemperature = system.data?.temperature ?? null;
-
-  useEffect(() => {
-    if (system.data?.maxTokens) {
-      setMaxTokensInput(String(system.data.maxTokens));
-    }
-    if (system.data?.temperature !== undefined) {
-      setTempInput(system.data.temperature === null ? "" : String(system.data.temperature));
-    }
-  }, [system.data?.maxTokens, system.data?.temperature]);
+  const displayMaxTokens = maxTokensDraft ?? currentMaxTokens;
+  const displayTemp = tempDraft ?? currentTemperature;
 
   const saveTokenSettings = async (patch: { maxTokens?: number; contextLength?: number; temperature?: number | null }) => {
     setSavingTokens(true);
     try {
       const updated = await post<{ maxTokens: number; contextLength: number; temperature: number | null }>("settings", patch);
-      setMaxTokensInput(String(updated.maxTokens));
-      setTempInput(updated.temperature === null ? "" : String(updated.temperature));
+      setMaxTokensDraft(null);
+      setTempDraft(null);
       refresh("system");
       toast.success(
         patch.temperature !== undefined
           ? updated.temperature === null
             ? "Temperatur auf Modell-Standard (Auto) gestellt."
-            : `Temperatur auf ${updated.temperature.toLocaleString("de-DE")} gespeichert.`
+            : `Temperatur auf ${updated.temperature.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} gespeichert.`
           : patch.contextLength !== undefined
             ? updated.contextLength === 0
               ? "Kontext-Fenster auf Automatisch gestellt."
               : `Kontext-Fenster auf ${updated.contextLength.toLocaleString("de-DE")} Tokens gesetzt.`
-            : `Maximale Antwort-Tokens auf ${updated.maxTokens.toLocaleString("de-DE")} gespeichert.`,
+            : `Maximale Antwortlänge auf ${updated.maxTokens.toLocaleString("de-DE")} Tokens gespeichert.`,
       );
     } catch (error) {
+      setMaxTokensDraft(null);
+      setTempDraft(null);
       toast.error(t("feri.common.error", { message: (error as Error).message }));
     } finally {
       setSavingTokens(false);
     }
   };
 
-  const applyCustomTemperature = () => {
-    const cleaned = tempInput.trim().replace(",", ".");
-    if (!cleaned) {
-      if (currentTemperature !== null) void saveTokenSettings({ temperature: null });
-      return;
-    }
-    const parsed = Number.parseFloat(cleaned);
-    if (!Number.isFinite(parsed)) return;
-    const clamped = Math.round(Math.max(0, Math.min(2, parsed)) * 100) / 100;
-    setTempInput(String(clamped));
-    if (clamped !== currentTemperature) {
-      void saveTokenSettings({ temperature: clamped });
+  const commitMaxTokens = (value: number) => {
+    const clamped = Math.max(512, Math.min(32768, Math.round(value)));
+    if (clamped !== currentMaxTokens) {
+      void saveTokenSettings({ maxTokens: clamped });
+    } else {
+      setMaxTokensDraft(null);
     }
   };
 
-  const applyCustomMaxTokens = () => {
-    const parsed = Number.parseInt(maxTokensInput.replace(/[^\d]/g, ""), 10);
-    if (!Number.isFinite(parsed)) return;
-    const clamped = Math.max(256, Math.min(32768, parsed));
-    setMaxTokensInput(String(clamped));
-    if (clamped !== currentMaxTokens) {
-      void saveTokenSettings({ maxTokens: clamped });
+  const commitTemp = (value: number | null) => {
+    const next = value === null ? null : Math.round(Math.max(0, Math.min(1.5, value)) * 10) / 10;
+    if (next !== currentTemperature) {
+      void saveTokenSettings({ temperature: next });
+    } else {
+      setTempDraft(null);
     }
+  };
+
+  const tempLabel = (v: number | null) => {
+    if (v === null) return "Modell-Standard";
+    if (v <= 0.3) return "Sehr präzise";
+    if (v <= 0.6) return "Ausgewogen";
+    if (v <= 0.85) return "Standard";
+    return "Kreativ";
+  };
+
+  const sliderBg = (value: number, min: number, max: number, muted = false) => {
+    const pct = Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
+    const fill = muted ? "rgba(16, 185, 129, 0.45)" : "rgb(16, 185, 129)";
+    return { background: `linear-gradient(to right, ${fill} ${pct}%, rgba(128, 128, 128, 0.22) ${pct}%)` };
   };
   const loaded = models.data?.models ?? [];
   const downloads = useMemo(() => models.data?.downloads ?? [], [models.data]);
@@ -332,140 +334,172 @@ export function LocalModelsPanel() {
       <OfflineNotice error={system.error ?? models.error} />
 
       <SettingsSection title={t("feri.local.deviceTitle")} description={t("feri.local.deviceDescription")}>
-        <SettingsRow title={t("feri.local.device")} controlAlign="end">
-          <span className="text-xs text-muted-foreground">{system.data?.device ?? "…"}</span>
-        </SettingsRow>
-        <SettingsRow title={t("feri.local.memory")} description={t("feri.local.memoryDescription")} controlAlign="end">
-          <span className="text-xs text-muted-foreground">
-            {system.data ? t("feri.local.memoryValue", { ai: system.data.aiMemoryGb, total: system.data.memoryGb }) : "…"}
-          </span>
-        </SettingsRow>
-        <SettingsRow
-          title={t("feri.local.format")}
-          description={
-            format === "gguf" && system.data && !system.data.llamaCpp
-              ? `${t("feri.local.formatDescription")} ${t("feri.local.ggufMissing")}`
-              : t("feri.local.formatDescription")
-          }
-          controlAlign="end"
-        >
-          <SettingsChoiceGroup
-            label={t("feri.local.format")}
-            value={format}
-            onValueChange={(v) => setFormat(v as Format)}
-            options={[
-              { value: "mlx", label: "MLX" },
-              { value: "gguf", label: "GGUF" },
-            ]}
-            className="w-[240px]"
-          />
-        </SettingsRow>
-        <SettingsRow
-          title="Maximale Antwort-Tokens"
-          description="Bestimmt, wie lang Antworten lokaler Modelle maximal sein dürfen (256 bis 32.768)."
-          controlAlign="end"
-        >
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
-            {[2048, 4096, 8192, 16384].map((preset) => (
-              <Button
-                key={preset}
-                type="button"
-                size="sm"
-                variant={currentMaxTokens === preset ? "default" : "outline"}
-                disabled={savingTokens || !system.data}
-                onClick={() => void saveTokenSettings({ maxTokens: preset })}
-                className="h-8 px-2.5 text-xs tabular-nums"
-              >
-                {preset.toLocaleString("de-DE")}
-              </Button>
-            ))}
-            <Input
-              type="number"
-              min={256}
-              max={32768}
-              step={256}
-              value={maxTokensInput}
-              disabled={savingTokens || !system.data}
-              onChange={(e) => setMaxTokensInput(e.target.value)}
-              onBlur={applyCustomMaxTokens}
-              onKeyDown={(e) => e.key === "Enter" && applyCustomMaxTokens()}
-              className="h-8 w-24 text-right font-mono text-xs tabular-nums"
-              aria-label="Maximale Antwort-Tokens"
+        <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card/50">
+          {/* Kompakte Geräte- & Format-Zeile */}
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-muted/20 px-4 py-3">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-foreground">{system.data?.device ?? "…"}</div>
+              <div className="text-xs text-muted-foreground">
+                {system.data ? t("feri.local.memoryValue", { ai: system.data.aiMemoryGb, total: system.data.memoryGb }) : "…"}
+                {format === "gguf" && system.data && !system.data.llamaCpp ? ` · ${t("feri.local.ggufMissing")}` : ""}
+              </div>
+            </div>
+            <SettingsChoiceGroup
+              label={t("feri.local.format")}
+              value={format}
+              onValueChange={(v) => setFormat(v as Format)}
+              options={[
+                { value: "mlx", label: "MLX" },
+                { value: "gguf", label: "GGUF" },
+              ]}
+              className="w-[180px]"
             />
           </div>
-        </SettingsRow>
-        <SettingsRow
-          title="Kontext-Fenster (GGUF)"
-          description={
-            system.data
-              ? `Auto nutzt auf diesem Mac ${system.data.memoryGb <= 24 ? "8.192" : "32.768"} Tokens (gilt ab dem nächsten GGUF-Start).`
-              : "Automatisch passend zum RAM oder manuell festlegen."
-          }
-          controlAlign="end"
-        >
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
-            {[
-              { value: 0, label: "Auto" },
-              { value: 4096, label: "4K" },
-              { value: 8192, label: "8K" },
-              { value: 16384, label: "16K" },
-              { value: 32768, label: "32K" },
-            ].map((opt) => (
-              <Button
-                key={opt.value}
-                type="button"
-                size="sm"
-                variant={currentContextLength === opt.value ? "default" : "outline"}
+
+          {/* 1. Maximale Antwortlänge (Slider) */}
+          <div className="space-y-3 px-4 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-foreground">Maximale Antwortlänge</div>
+                <div className="text-xs text-muted-foreground">Begrenzt, wie lang Antworten lokaler Modelle sein dürfen</div>
+              </div>
+              <div className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-xs font-semibold tabular-nums text-foreground">
+                <span>{displayMaxTokens.toLocaleString("de-DE")}</span>
+                <span className="font-normal text-emerald-500">Tokens</span>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <input
+                type="range"
+                min={512}
+                max={32768}
+                step={512}
+                value={displayMaxTokens}
                 disabled={savingTokens || !system.data}
-                onClick={() => void saveTokenSettings({ contextLength: opt.value })}
-                className="h-8 px-2.5 text-xs tabular-nums"
-              >
-                {opt.label}
-              </Button>
-            ))}
+                onChange={(e) => setMaxTokensDraft(Number(e.target.value))}
+                onPointerUp={(e) => commitMaxTokens(Number((e.target as HTMLInputElement).value))}
+                onKeyUp={(e) => commitMaxTokens(Number((e.target as HTMLInputElement).value))}
+                style={sliderBg(displayMaxTokens, 512, 32768)}
+                className="h-1.5 w-full cursor-pointer appearance-none rounded-full accent-emerald-500 disabled:opacity-50"
+                aria-label="Maximale Antwortlänge"
+              />
+              <div className="flex items-center justify-between px-0.5 text-[11px] tabular-nums text-muted-foreground">
+                {[
+                  { v: 1024, l: "1K" },
+                  { v: 4096, l: "4K" },
+                  { v: 8192, l: "8K (Standard)" },
+                  { v: 16384, l: "16K" },
+                  { v: 32768, l: "32K" },
+                ].map((tick) => (
+                  <button
+                    key={tick.v}
+                    type="button"
+                    disabled={savingTokens || !system.data}
+                    onClick={() => commitMaxTokens(tick.v)}
+                    className={`transition-colors hover:text-foreground ${displayMaxTokens === tick.v ? "font-medium text-emerald-500" : ""}`}
+                  >
+                    {tick.l}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
-        </SettingsRow>
-        <SettingsRow
-          title="Temperatur (Genauigkeit vs. Kreativität)"
-          description="Niedriger (0,2–0,5) = sachlicher & weniger Halluzinationen. Höher (0,7–1,0) = kreativer."
-          controlAlign="end"
-        >
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
-            {[
-              { value: null as number | null, label: "Auto" },
-              { value: 0.2, label: "0,2" },
-              { value: 0.5, label: "0,5" },
-              { value: 0.7, label: "0,7" },
-              { value: 1.0, label: "1,0" },
-            ].map((opt) => (
-              <Button
-                key={String(opt.value)}
-                type="button"
-                size="sm"
-                variant={currentTemperature === opt.value ? "default" : "outline"}
-                disabled={savingTokens || !system.data}
-                onClick={() => void saveTokenSettings({ temperature: opt.value })}
-                className="h-8 px-2.5 text-xs tabular-nums"
-              >
-                {opt.label}
-              </Button>
-            ))}
-            <Input
-              type="number"
-              min={0}
-              max={2}
-              step={0.1}
-              placeholder="Auto"
-              value={tempInput}
+
+          {/* 2. Kontext-Fenster (GGUF Segmented Control) */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-foreground">Kontext-Fenster (GGUF)</div>
+              <div className="text-xs text-muted-foreground">
+                {currentContextLength === 0 && system.data
+                  ? `Auto nutzt ${system.data.memoryGb <= 24 ? "8.192" : "32.768"} Tokens (passend zu ${system.data.memoryGb} GB RAM)`
+                  : currentContextLength > 0
+                    ? `Fest auf ${currentContextLength.toLocaleString("de-DE")} Tokens gesetzt (ab nächstem GGUF-Start)`
+                    : "Automatisch passend zum RAM oder manuell festlegen"}
+              </div>
+            </div>
+            <SettingsChoiceGroup
+              label="Kontext-Fenster (GGUF)"
+              value={String(currentContextLength)}
               disabled={savingTokens || !system.data}
-              onChange={(e) => setTempInput(e.target.value)}
-              onBlur={applyCustomTemperature}
-              onKeyDown={(e) => e.key === "Enter" && applyCustomTemperature()}
-              className="h-8 w-20 text-right font-mono text-xs tabular-nums"
-              aria-label="Temperatur"
+              onValueChange={(v) => void saveTokenSettings({ contextLength: Number(v) })}
+              options={[
+                { value: "0", label: "Auto" },
+                { value: "4096", label: "4K" },
+                { value: "8192", label: "8K" },
+                { value: "16384", label: "16K" },
+                { value: "32768", label: "32K" },
+              ]}
+              className="w-[300px]"
             />
           </div>
-        </SettingsRow>
+
+          {/* 3. Temperatur (Slider + Auto-Toggle) */}
+          <div className="space-y-3 px-4 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-foreground">Temperatur</div>
+                <div className="text-xs text-muted-foreground">Niedrig = sachlich &amp; präzise · Hoch = kreativer</div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  disabled={savingTokens || !system.data}
+                  onClick={() => commitTemp(displayTemp === null ? 0.5 : null)}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    displayTemp === null
+                      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-500"
+                      : "border-border bg-transparent text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Auto
+                </button>
+                <div className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-xs font-semibold tabular-nums text-foreground">
+                  <span>
+                    {displayTemp === null
+                      ? "Auto"
+                      : displayTemp.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                  </span>
+                  <span className="font-normal text-emerald-500">{tempLabel(displayTemp)}</span>
+                </div>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <input
+                type="range"
+                min={0}
+                max={1.5}
+                step={0.1}
+                value={displayTemp ?? 0.7}
+                disabled={savingTokens || !system.data}
+                onChange={(e) => setTempDraft(Number(e.target.value))}
+                onPointerUp={(e) => commitTemp(Number((e.target as HTMLInputElement).value))}
+                onKeyUp={(e) => commitTemp(Number((e.target as HTMLInputElement).value))}
+                style={sliderBg(displayTemp ?? 0.7, 0, 1.5, displayTemp === null)}
+                className="h-1.5 w-full cursor-pointer appearance-none rounded-full accent-emerald-500 disabled:opacity-50"
+                aria-label="Temperatur"
+              />
+              <div className="flex items-center justify-between px-0.5 text-[11px] tabular-nums text-muted-foreground">
+                {[
+                  { v: 0.2, l: "0,2 · Präzise" },
+                  { v: 0.5, l: "0,5 · Ausgewogen" },
+                  { v: 0.7, l: "0,7 · Standard" },
+                  { v: 1.0, l: "1,0 · Kreativ" },
+                  { v: 1.5, l: "1,5" },
+                ].map((tick) => (
+                  <button
+                    key={tick.v}
+                    type="button"
+                    disabled={savingTokens || !system.data}
+                    onClick={() => commitTemp(tick.v)}
+                    className={`transition-colors hover:text-foreground ${displayTemp === tick.v ? "font-medium text-emerald-500" : ""}`}
+                  >
+                    {tick.l}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
       </SettingsSection>
 
       <section className="@container space-y-3">
